@@ -1,0 +1,31 @@
+{
+  "jobs": [
+    {
+      "id": 1,
+      "name": "Start EC2 self-hosted runner",
+      "status": "completed",
+      "conclusion": "failure",
+      "steps": [
+        {
+          "name": "Configure runner",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1
+        },
+        {
+          "name": "Fail when all spot launch attempts failed",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 2
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "build",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    }
+  ]
+}

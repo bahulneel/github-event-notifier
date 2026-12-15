@@ -1,0 +1,121 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: GitHub workflow_run webhook receiver with configurable rules
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: github-event-notifier
+    Description: Prefix for resource names in this stack
+  ConfigSsmParameterName:
+    Type: String
+    Description: SSM Parameter Store name (String) holding the YAML config body
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    Description: CloudWatch Logs retention for the Lambda function
+  DedupeTtlSeconds:
+    Type: Number
+    Default: 604800
+    Description: Default delivery dedupe TTL when not set in config
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 256
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+
+Resources:
+  WebhookLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-webhook"
+      RetentionInDays: !Ref LogRetentionDays
+
+  DedupeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-dedupe"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: deliveryId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: deliveryId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+
+  WebhookFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-lambda-role"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: webhook-execution
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt WebhookLogGroup.Arn
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource: !GetAtt DedupeTable.Arn
+              - Effect: Allow
+                Action:
+                  - ssm:GetParameter
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${ConfigSsmParameterName}"
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:github-event-notifier/*"
+
+  WebhookFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: WebhookLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-webhook"
+      CodeUri: .
+      Handler: src/handler.handler
+      Role: !GetAtt WebhookFunctionRole.Arn
+      Environment:
+        Variables:
+          CONFIG_SSM_PARAMETER: !Ref ConfigSsmParameterName
+          DEDUPE_TABLE_NAME: !Ref DedupeTable
+          DEDUPE_TTL_SECONDS: !Ref DedupeTtlSeconds
+      FunctionUrlConfig:
+        AuthType: NONE
+      Metadata:
+        BuildMethod: esbuild
+        BuildProperties:
+          Minify: true
+          Target: es2022
+          Format: esm
+          OutExtension:
+            - .js=.mjs
+          EntryPoints:
+            - src/handler.ts
+
+Outputs:
+  WebhookFunctionUrl:
+    Description: Paste this URL into GitHub repo webhook settings (Workflow runs event)
+    Value: !GetAtt WebhookFunctionUrl.FunctionUrl
+  DedupeTableName:
+    Description: DynamoDB table used for X-GitHub-Delivery deduplication
+    Value: !Ref DedupeTable
+  ConfigSsmParameterName:
+    Description: SSM parameter that must contain your YAML config
+    Value: !Ref ConfigSsmParameterName

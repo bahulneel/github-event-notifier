@@ -1,0 +1,15 @@
+# Copy to samconfig.toml locally (gitignored). Adjust stack name, region, and parameter values.
+
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "github-event-notifier"
+resolve_s3 = true
+capabilities = "CAPABILITY_NAMED_IAM"
+parameter_overrides = [
+  "ProjectName=github-event-notifier",
+  "ConfigSsmParameterName=/github-event-notifier/config",
+  "LogRetentionDays=14",
+]
+region = "eu-west-2"
+confirm_changeset = true

@@ -1,0 +1,36 @@
+{
+  "name": "github-event-notifier",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Configurable GitHub webhook receiver on AWS Lambda",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint src tests"
+  },
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.948.0",
+    "@aws-sdk/client-secrets-manager": "^3.948.0",
+    "@aws-sdk/client-ssm": "^3.948.0",
+    "@aws-sdk/lib-dynamodb": "^3.948.0",
+    "js-yaml": "^4.1.1",
+    "minimatch": "^10.1.1"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.159",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.19.3",
+    "@eslint/js": "^9.39.2",
+    "@typescript-eslint/eslint-plugin": "^8.49.0",
+    "@typescript-eslint/parser": "^8.49.0",
+    "eslint": "^9.39.2",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.15"
+  }
+}
