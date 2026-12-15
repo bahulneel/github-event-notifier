@@ -22,6 +22,14 @@ import {
 } from "./subscriptions/routes.js";
 import { handleAgentPromptRequest } from "./prompt/route.js";
 import { isPromptRequest } from "./prompt/render.js";
+import {
+  handleStatusRequest,
+  isStatusRequest,
+} from "./status/route.js";
+import {
+  recordSuccessfulDelivery,
+  recordWebhookReceived,
+} from "./status/runtime-metrics.js";
 import { createDynamoSubscriptionStore } from "./subscriptions/store.js";
 import type { AppConfig, WorkflowRunEvent } from "./types.js";
 
@@ -94,6 +102,14 @@ export async function handler(
 
   if (isPromptRequest(method, path)) {
     return handleAgentPromptRequest(event);
+  }
+
+  if (isStatusRequest(method, path)) {
+    return handleStatusRequest(event, {
+      loadConfig,
+      subscriptionCache: getSubscriptionCache(),
+      subscriptionsTableConfigured: Boolean(subscriptionStoreTable()),
+    });
   }
 
   const subRoute = matchSubscriptionRoute(method, path, event.queryStringParameters);
@@ -203,6 +219,8 @@ export async function handler(
     return response(200, "duplicate delivery");
   }
 
+  recordWebhookReceived();
+
   let token: string;
   try {
     token = await secrets.getSecretString(config.github.tokenSecretId);
@@ -249,6 +267,7 @@ export async function handler(
         forwards: result.forwards,
       }),
     );
+    recordSuccessfulDelivery();
     return response(200, "ok");
   } catch (err) {
     console.error(err);
