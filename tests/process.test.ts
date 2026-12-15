@@ -45,8 +45,8 @@ describe("processWorkflowRun", () => {
       "forward-all-workflow-failures",
       "spot-runner-launch-failure-rerun",
     ]);
-    expect(result.forwards).toBe(2);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.forwards).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     const firstBody = JSON.parse(
       (fetchMock.mock.calls[0]?.[1] as { body: string }).body,

@@ -18,6 +18,20 @@ github:
 dedupe:
   ttlSeconds: 604800 # 7 days
 
+# Optional: runtime agent forward subscriptions (forward-only; reruns stay in static rules).
+subscriptions:
+  defaultTtlSeconds: 604800 # 7 days
+  maxTtlSeconds: 1209600 # 14 days
+  forwardHostAllowlist:
+    - "your-automation-host.example"
+    - "*.your-automation-host.example"
+  registrants:
+    - id: example-agent-pool
+      keySecretId: "github-event-notifier/subscription-keys/example-agent-pool"
+      allowedLabelPrefixes:
+        - "ci-agent-"
+        - "mergeops-"
+
 rules:
   # 1) Notify MergeOps (or any inbound webhook) on every failed workflow run.
   - name: forward-all-workflow-failures

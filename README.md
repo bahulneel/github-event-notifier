@@ -30,6 +30,7 @@ sequenceDiagram
 3. **Dedupe** with a DynamoDB item keyed by `X-GitHub-Delivery` and a TTL attribute (`expiresAt`). Duplicates return `200` without re-running side effects.
 4. **Match rules** on `event`, `action`, and fields such as `conclusion`, workflow name globs, failed job name substrings, and **exact** failed step names (step matching avoids treating unrelated job script failures as spot allocation failures).
 5. **Outcomes**: `forward` (HTTP POST with optional `X-Notifier-Signature` or custom header) and/or `rerun-failed-jobs`.
+6. **Optional runtime subscriptions**: AI agents register **forward-only** rules at runtime (see [Agent subscriptions API](#agent-subscriptions-api)). Static YAML rules still own reruns and other actions.
 
 ### Built-in action: `rerun-failed-jobs`
 
@@ -93,6 +94,24 @@ Uses the GitHub API: [`POST .../actions/runs/{run_id}/rerun-failed-jobs`](https:
 | `outcomes[].forward` | `url`, optional `secretId`, optional `signatureHeader` (default `X-Notifier-Signature`) |
 | `outcomes[].action` | `rerun-failed-jobs` with optional `maxAttempts` |
 
+### Runtime subscriptions (config)
+
+When `subscriptions` is present in YAML, registrants may call the REST API on the **same Lambda function URL** (distinct paths; GitHub deliveries stay on `/`).
+
+| Field | Meaning |
+|--------|---------|
+| `subscriptions.defaultTtlSeconds` | Default `expiresAt` for new or renewed subscriptions (e.g. `604800`) |
+| `subscriptions.maxTtlSeconds` | Upper bound for `expiresInSeconds` on register/renew |
+| `subscriptions.forwardHostAllowlist` | Optional HTTPS host allowlist for agent forward URLs |
+| `subscriptions.registrants[].id` | Stable id stored on each subscription |
+| `subscriptions.registrants[].keySecretId` | Secrets Manager secret holding the registrant API key (preferred) |
+| `subscriptions.registrants[].keyHash` | Alternative: sha256 hex digest of the API key |
+| `subscriptions.registrants[].allowedLabelPrefixes` | Registrant may only manage labels starting with one of these prefixes |
+
+**Label takeover:** Subscriptions are keyed by a human-readable `label` (e.g. `mergeops-ci-failures`), not by agent id. `PUT` with an existing label **replaces** the forward URL, filter, and signing secret reference. The previous forward URL stops receiving events immediately. The record keeps `lastReplacedAt`, `previousForwardUrlHost`, and `previousRegistrantId` when replaced.
+
+**Security limits:** Registered rules may only **forward**. Repository globs on a subscription must stay inside the global `allowlist`. Forward URLs must be `https://`; optional host allowlist applies. Registrants authenticate with API keys (constant-time compare); failed auth returns a generic `401` without hinting whether the key or label failed.
+
 ### GitHub authentication
 
 Store a token in Secrets Manager and point `github.tokenSecretId` at it. Grant **Actions: read & write** and **Pull requests: read** on each hooked repository.
@@ -145,6 +164,78 @@ IAM is least-privilege for logs, dedupe `PutItem`, one SSM parameter, and `secre
 ### Lighter dedupe alternatives
 
 DynamoDB + TTL is the default (durable across invocations, cents per month at low volume). For single-instance experiments you could swap in an in-memory store (not durable) or document S3 conditional writes; production multi-invocation setups should keep DynamoDB.
+
+## Agent subscriptions API
+
+All routes use the **function URL** base. Authenticate with `Authorization: Bearer <api-key>` or `X-Api-Key: <api-key>`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `PUT` | `/subscriptions/{label}` | Create or replace a forward subscription for `label` |
+| `GET` | `/subscriptions` | List active subscriptions visible to the registrant (`?prefix=` optional) |
+| `GET` | `/subscriptions/{label}` | Get one subscription |
+| `DELETE` | `/subscriptions/{label}` | Delete a subscription |
+| `POST` | `/subscriptions/{label}/renew` | Extend `expiresAt` (optional JSON `expiresInSeconds`) |
+
+**Register or replace** (successor agent takes over the label):
+
+```bash
+curl -sS -X PUT "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "forward": {
+      "url": "https://your-agent-host.example/hooks/ci-failures",
+      "secretId": "github-event-notifier/forward/agent",
+      "signatureHeader": "X-Notifier-Signature"
+    },
+    "event": "workflow_run",
+    "action": "completed",
+    "match": { "conclusion": "failure" },
+    "repos": ["your-org/*"],
+    "expiresInSeconds": 604800
+  }'
+```
+
+**List** (only labels matching the registrant’s allowed prefixes):
+
+```bash
+curl -sS "https://YOUR_FUNCTION_URL/subscriptions?prefix=mergeops-" \
+  -H "X-Api-Key: YOUR_REGISTRANT_API_KEY"
+```
+
+**Renew**:
+
+```bash
+curl -sS -X POST "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures/renew" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"expiresInSeconds": 604800}'
+```
+
+**Delete**:
+
+```bash
+curl -sS -X DELETE "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY"
+```
+
+At delivery time, active (non-expired) subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. The notifier sends **at most one forward per target URL** per GitHub delivery.
+
+### Terraform / infra additions (not in SAM for this PR)
+
+Provision these alongside the existing webhook stack (another change set may replace SAM with Terraform):
+
+| Resource | Detail |
+|----------|--------|
+| **DynamoDB table** | **New table** `${ProjectName}-subscriptions` (separate from dedupe is clearer). Partition key `label` (String). TTL on `expiresAt`. On-demand billing. |
+| **Lambda env** | `SUBSCRIPTIONS_TABLE_NAME` → new table name |
+| **IAM** | `dynamodb:GetItem`, `PutItem`, `DeleteItem`, `Scan` on the subscriptions table ARN |
+| **Secrets Manager** | One secret per registrant API key under your existing `github-event-notifier/*` prefix (referenced by `keySecretId`) |
+| **Function URL** | No path-based routing config required; Lambda routes `/subscriptions/*` in code. GitHub webhook URL remains the function URL root. |
+| **SSM config** | Add `subscriptions` block to YAML (see `config.example.yaml`) |
+
+Reusing the dedupe table would mix unrelated keyspaces (`deliveryId` vs `label`); a dedicated table keeps scans and TTL policies isolated.
 
 ## Hook up a repository webhook
 

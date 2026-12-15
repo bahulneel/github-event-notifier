@@ -109,6 +109,49 @@ export type RuleConfig = {
   >;
 };
 
+export type SubscriptionRegistrant = {
+  id: string;
+  /** Plain API key in Secrets Manager (preferred). */
+  keySecretId?: string;
+  /** sha256 hex digest of the API key (alternative to keySecretId). */
+  keyHash?: string;
+  allowedLabelPrefixes: string[];
+};
+
+export type SubscriptionsConfig = {
+  defaultTtlSeconds?: number;
+  maxTtlSeconds?: number;
+  /** Optional HTTPS host allowlist (exact host or `*.example.com`). */
+  forwardHostAllowlist?: string[];
+  registrants: SubscriptionRegistrant[];
+};
+
+export type RegisteredSubscriptionBody = {
+  forward: ForwardOutcomeConfig;
+  event: string;
+  action: string;
+  match?: RuleMatchConfig;
+  repos?: string[];
+  expiresInSeconds?: number;
+};
+
+export type RegisteredSubscriptionRecord = {
+  label: string;
+  forwardUrl: string;
+  forwardSecretId?: string;
+  forwardSignatureHeader?: string;
+  event: string;
+  action: string;
+  match?: RuleMatchConfig;
+  repos?: string[];
+  expiresAt: number;
+  registrantId: string;
+  registeredAt: number;
+  lastReplacedAt?: number;
+  previousForwardUrlHost?: string;
+  previousRegistrantId?: string;
+};
+
 export type AppConfig = {
   allowlist: string[];
   webhookSecrets: Record<string, WebhookSecretRef>;
@@ -118,6 +161,7 @@ export type AppConfig = {
   dedupe?: {
     ttlSeconds?: number;
   };
+  subscriptions?: SubscriptionsConfig;
   rules: RuleConfig[];
 };
 

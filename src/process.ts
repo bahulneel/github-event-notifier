@@ -19,6 +19,8 @@ export type ProcessDeps = {
   config: AppConfig;
   github: GitHubClient;
   resolveSecret: (secretId: string) => Promise<string>;
+  /** Additional forward-only rules (runtime agent subscriptions). */
+  extraRules?: RuleConfig[];
 };
 
 export type ProcessResult = {
@@ -34,8 +36,8 @@ export async function processWorkflowRun(
   const matchedRules: string[] = [];
   let forwards = 0;
 
-  const applicable = deps.config.rules.filter((rule) =>
-    rule.event === "workflow_run",
+  const applicable = [...deps.config.rules, ...(deps.extraRules ?? [])].filter(
+    (rule) => rule.event === "workflow_run",
   );
 
   let jobsCache: GitHubJob[] | undefined;
@@ -79,12 +81,17 @@ export async function processWorkflowRun(
 
   const failedJobs = jobsCache ? summarizeFailedJobs(jobsCache) : [];
 
+  const forwardedUrls = new Set<string>();
+
   for (const rule of applicable) {
     if (!matchedRules.includes(rule.name)) {
       continue;
     }
     for (const outcome of rule.outcomes) {
       if ("forward" in outcome) {
+        if (forwardedUrls.has(outcome.forward.url)) {
+          continue;
+        }
         const payload = buildForwardPayload(
           deliveryId,
           event,
@@ -96,6 +103,7 @@ export async function processWorkflowRun(
           outcome.forward,
           deps.resolveSecret,
         );
+        forwardedUrls.add(outcome.forward.url);
         forwards += 1;
       }
     }

@@ -13,11 +13,41 @@ import { createGitHubClient } from "./github.js";
 import { processWorkflowRun } from "./process.js";
 import { createSecretsManagerResolver } from "./secrets.js";
 import { verifyGitHubSignature } from "./signature.js";
+import { createSubscriptionCache } from "./subscriptions/cache.js";
+import { registeredRecordsToRules } from "./subscriptions/registered-rules.js";
+import {
+  createSubscriptionRouteDepsFromEnv,
+  handleSubscriptionRequest,
+  matchSubscriptionRoute,
+} from "./subscriptions/routes.js";
+import { createDynamoSubscriptionStore } from "./subscriptions/store.js";
 import type { AppConfig, WorkflowRunEvent } from "./types.js";
 
 const ssm = new SSMClient({});
 
 let cachedConfig: AppConfig | undefined;
+
+const subscriptionStoreTable = () => process.env.SUBSCRIPTIONS_TABLE_NAME;
+let subscriptionCache: ReturnType<typeof createSubscriptionCache> | undefined;
+let subscriptionStore: ReturnType<typeof createDynamoSubscriptionStore> | undefined;
+
+function getSubscriptionStore() {
+  const table = subscriptionStoreTable();
+  if (!table) {
+    return undefined;
+  }
+  subscriptionStore ??= createDynamoSubscriptionStore(table);
+  return subscriptionStore;
+}
+
+function getSubscriptionCache() {
+  const store = getSubscriptionStore();
+  if (!store) {
+    return undefined;
+  }
+  subscriptionCache ??= createSubscriptionCache(store);
+  return subscriptionCache;
+}
 
 async function loadConfig(): Promise<AppConfig> {
   if (cachedConfig) {
@@ -46,9 +76,47 @@ function response(statusCode: number, body: string): APIGatewayProxyResultV2 {
   };
 }
 
+function httpMethod(event: APIGatewayProxyEventV2): string {
+  return event.requestContext.http.method.toUpperCase();
+}
+
+function requestPath(event: APIGatewayProxyEventV2): string {
+  return event.rawPath || event.requestContext.http.path || "/";
+}
+
 export async function handler(
   event: APIGatewayProxyEventV2,
 ): Promise<APIGatewayProxyResultV2> {
+  const method = httpMethod(event);
+  const path = requestPath(event);
+
+  const subRoute = matchSubscriptionRoute(method, path, event.queryStringParameters);
+  if (subRoute) {
+    let config: AppConfig;
+    try {
+      config = await loadConfig();
+    } catch (err) {
+      console.error(err);
+      return response(500, "configuration error");
+    }
+
+    const secrets = createSecretsManagerResolver();
+    const cache = getSubscriptionCache();
+    const routeDeps = createSubscriptionRouteDepsFromEnv(
+      config,
+      (id) => secrets.getSecretString(id),
+      cache!,
+    );
+    if (!routeDeps || !cache) {
+      return {
+        statusCode: 503,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ error: "subscriptions store not configured" }),
+      };
+    }
+    return handleSubscriptionRequest(event, subRoute, routeDeps);
+  }
+
   const deliveryId = event.headers["x-github-delivery"];
   const githubEvent = event.headers["x-github-event"];
   const signature = event.headers["x-hub-signature-256"];
@@ -139,11 +207,24 @@ export async function handler(
 
   const github = createGitHubClient(token);
 
+  let extraRules;
+  const cache = getSubscriptionCache();
+  if (cache && config.subscriptions?.registrants?.length) {
+    try {
+      const active = await cache.loadActive();
+      extraRules = registeredRecordsToRules(active, repoName);
+    } catch (err) {
+      console.error(err);
+      return response(500, "subscription load error");
+    }
+  }
+
   try {
     const result = await processWorkflowRun(deliveryId, payload, {
       config,
       github,
       resolveSecret: (id) => secrets.getSecretString(id),
+      extraRules,
     });
     console.log(
       JSON.stringify({
