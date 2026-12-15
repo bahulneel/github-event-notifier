@@ -8,6 +8,11 @@ output "dedupe_table_name" {
   value       = aws_dynamodb_table.dedupe.name
 }
 
+output "subscriptions_table_name" {
+  description = "DynamoDB table for runtime agent forward subscriptions (label primary key)"
+  value       = aws_dynamodb_table.subscriptions.name
+}
+
 output "config_ssm_parameter_name" {
   description = "SSM parameter that must contain your YAML config"
   value       = var.config_ssm_parameter_name

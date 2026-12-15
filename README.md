@@ -165,6 +165,7 @@ Copy [`terraform/backend.hcl.example`](terraform/backend.hcl.example) to `terraf
    - Webhook signing secret(s) shared with GitHub.
    - GitHub API token for the Lambda.
    - Optional forward signing secret for MergeOps.
+   - Optional per-registrant API keys for the [subscriptions API](#agent-subscriptions-api) (`subscriptions.registrants[].keySecretId`).
 2. **SSM config** — edit `config.example.yaml` locally, then upload:
    ```bash
    aws ssm put-parameter \
@@ -201,7 +202,20 @@ Note the output **`webhook_function_url`**. To use a zip you built elsewhere, se
 | `dedupe_ttl_seconds` | Default dedupe TTL if omitted in config |
 | `secrets_manager_name_prefix` | IAM scope for `GetSecretValue` (default `github-event-notifier/`) |
 
-IAM is least-privilege: logs on the function log group, `dynamodb:PutItem` on the dedupe table, `ssm:GetParameter` on one parameter, `secretsmanager:GetSecretValue` under the configured prefix. DynamoDB is on-demand. Lambda charges apply per invocation.
+Terraform outputs include `webhook_function_url`, `dedupe_table_name`, `subscriptions_table_name`, and `config_ssm_parameter_name`.
+
+**DynamoDB (on-demand):**
+
+| Table | Key | TTL | Purpose |
+|-------|-----|-----|---------|
+| `${project_name}-dedupe` | `deliveryId` | `expiresAt` | GitHub delivery deduplication |
+| `${project_name}-subscriptions` | `label` | `expiresAt` | Runtime agent forward subscriptions |
+
+**Lambda environment** (set by Terraform): `CONFIG_SSM_PARAMETER`, `DEDUPE_TABLE_NAME`, `DEDUPE_TTL_SECONDS`, `SUBSCRIPTIONS_TABLE_NAME`.
+
+IAM is least-privilege: logs on the function log group; `dynamodb:PutItem` on the dedupe table; `dynamodb:GetItem`, `PutItem`, `DeleteItem`, and `Scan` on the subscriptions table; `ssm:GetParameter` on one parameter; `secretsmanager:GetSecretValue` under the configured prefix (covers webhook, GitHub token, forward signing, and registrant API keys). Lambda charges apply per invocation. Subscription API routes (`/subscriptions/*`) use the same function URL as GitHub webhooks — no extra URL configuration.
+
+To use runtime subscriptions, add the `subscriptions` block to your SSM YAML (see `config.example.yaml`) and create registrant API key secrets before agents call the API.
 
 ### Optional: Terraform-managed GitHub webhooks
 
@@ -274,21 +288,6 @@ curl -sS -X DELETE "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures
 
 At delivery time, active (non-expired) subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. The notifier sends **at most one forward per target URL** per GitHub delivery.
 
-### Terraform / infra additions (not in SAM for this PR)
-
-Provision these alongside the existing webhook stack (another change set may replace SAM with Terraform):
-
-| Resource | Detail |
-|----------|--------|
-| **DynamoDB table** | **New table** `${ProjectName}-subscriptions` (separate from dedupe is clearer). Partition key `label` (String). TTL on `expiresAt`. On-demand billing. |
-| **Lambda env** | `SUBSCRIPTIONS_TABLE_NAME` → new table name |
-| **IAM** | `dynamodb:GetItem`, `PutItem`, `DeleteItem`, `Scan` on the subscriptions table ARN |
-| **Secrets Manager** | One secret per registrant API key under your existing `github-event-notifier/*` prefix (referenced by `keySecretId`) |
-| **Function URL** | No path-based routing config required; Lambda routes `/subscriptions/*` in code. GitHub webhook URL remains the function URL root. |
-| **SSM config** | Add `subscriptions` block to YAML (see `config.example.yaml`) |
-
-Reusing the dedupe table would mix unrelated keyspaces (`deliveryId` vs `label`); a dedicated table keeps scans and TTL policies isolated.
-
 ## Hook up a repository webhook
 
 In each GitHub repository (repeat per repo or use org webhooks with matching secrets):
@@ -319,7 +318,7 @@ pnpm run bundle
 ## Cost notes
 
 - **Lambda**: per request and duration (GitHub API calls add a few hundred ms).
-- **DynamoDB**: on-demand writes per unique delivery; TTL deletes old items.
+- **DynamoDB**: on-demand writes per unique delivery and per subscription change; TTL deletes expired dedupe and subscription rows.
 - **Secrets Manager**: per secret per month.
 - **SSM Parameter Store**: standard parameters are free tier friendly.
 - **No NAT/VPC** in the default Terraform stack.
