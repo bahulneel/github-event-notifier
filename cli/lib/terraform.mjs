@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getPackageRoot } from "./paths.mjs";
+import { getPackageRoot, getConsumerCwd } from "./paths.mjs";
 import { run, log } from "./exec.mjs";
 
 export function terraformDir() {
@@ -12,34 +12,39 @@ export function tfDataDir(consumerCwd) {
   return path.join(consumerCwd, ".terraform", name);
 }
 
-export function consumerTerraformPaths(consumerCwd) {
+export function consumerTerraformPaths(cwd = getConsumerCwd()) {
   const artifacts = process.env.SETUP_ARTIFACTS_DIR;
   return {
     backendHcl: path.join(artifacts, "backend.hcl"),
     tfvars: path.join(artifacts, "terraform.tfvars"),
+    planFile: path.join(artifacts, "tfplan"),
   };
 }
 
+function writeConsumerFile(filePath, body, { dryRun }) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(filePath, body, { mode: 0o600 });
+  if (dryRun) {
+    log(`[dry-run] wrote ${filePath} (mode 0600)`);
+  } else {
+    log(`wrote ${filePath}`);
+  }
+}
+
 export function writeBackendHcl({ dryRun }) {
-  const { backendHcl } = consumerTerraformPaths(process.cwd());
+  const { backendHcl } = consumerTerraformPaths();
   const body = `bucket       = "${process.env.TF_STATE_BUCKET}"
 key          = "${process.env.TF_STATE_KEY}"
 region       = "${process.env.AWS_REGION}"
 encrypt      = ${process.env.TF_STATE_ENCRYPT ?? "true"}
 use_lockfile = ${process.env.TF_STATE_USE_LOCKFILE ?? "true"}
 `;
-  if (dryRun) {
-    log(`[dry-run] would write ${backendHcl}`);
-    return backendHcl;
-  }
-  fs.mkdirSync(path.dirname(backendHcl), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(backendHcl, body, { mode: 0o600 });
-  log(`wrote ${backendHcl}`);
+  writeConsumerFile(backendHcl, body, { dryRun });
   return backendHcl;
 }
 
 export function writeTfvars({ dryRun }) {
-  const { tfvars } = consumerTerraformPaths(process.cwd());
+  const { tfvars } = consumerTerraformPaths();
   const body = `aws_region                = "${process.env.AWS_REGION}"
 config_ssm_parameter_name = "${process.env.CONFIG_SSM_PARAMETER_NAME}"
 project_name              = "${process.env.PROJECT_NAME}"
@@ -47,13 +52,7 @@ log_retention_days        = ${process.env.LOG_RETENTION_DAYS ?? "14"}
 dedupe_ttl_seconds        = ${process.env.DEDUPE_TTL_SECONDS ?? "604800"}
 secrets_manager_name_prefix = "${process.env.SECRETS_MANAGER_NAME_PREFIX ?? "github-event-notifier/"}"
 `;
-  if (dryRun) {
-    log(`[dry-run] would write ${tfvars}`);
-    return tfvars;
-  }
-  fs.mkdirSync(path.dirname(tfvars), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(tfvars, body, { mode: 0o600 });
-  log(`wrote ${tfvars}`);
+  writeConsumerFile(tfvars, body, { dryRun });
   return tfvars;
 }
 
@@ -74,8 +73,9 @@ export function terraformInit({ consumerCwd, backendHcl, dryRun }) {
   );
 }
 
-export function terraformPlan({ consumerCwd, tfvars, dryRun, out = "tfplan" }) {
+export function terraformPlan({ consumerCwd, tfvars, dryRun }) {
   const tdir = terraformDir();
+  const { planFile } = consumerTerraformPaths(consumerCwd);
   run(
     "terraform",
     [
@@ -83,14 +83,15 @@ export function terraformPlan({ consumerCwd, tfvars, dryRun, out = "tfplan" }) {
       "plan",
       "-input=false",
       "-var-file=" + tfvars,
-      "-out=" + out,
+      "-out=" + planFile,
     ],
     { dryRun, env: tfEnv(consumerCwd), cwd: consumerCwd },
   );
 }
 
-export function terraformApply({ consumerCwd, dryRun, planFile = "tfplan" }) {
+export function terraformApply({ consumerCwd, dryRun }) {
   const tdir = terraformDir();
+  const { planFile } = consumerTerraformPaths(consumerCwd);
   run(
     "terraform",
     ["-chdir=" + tdir, "apply", "-input=false", planFile],

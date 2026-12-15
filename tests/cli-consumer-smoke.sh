@@ -44,18 +44,31 @@ for cmd in setup deploy update status remove; do
   run_cli "$cmd" --dry-run --yes --env-file ./.env --config ./config.yaml
 done
 
+# Dry-run never spawns aws/terraform; run one real (stubbed) update to exercise PATH tools.
+run_cli update --yes --env-file ./.env --config ./config.yaml >/dev/null
+
 # Consumer-relative artifacts (not under node_modules)
 test -f "$CONSUMER_DIR/.setup-artifacts/backend.hcl"
 grep -q test-state-bucket "$CONSUMER_DIR/.setup-artifacts/backend.hcl"
 
-# Terraform uses package dir
+# Terraform uses package module only; state/plan live in consumer cwd
 grep -q '\-chdir=.*/github-event-notifier/terraform' "$STUB_LOG"
+grep -q '\-out=.*/\.setup-artifacts/tfplan' "$STUB_LOG"
+grep -q 'TF_DATA_DIR=.*/\.terraform/github-event-notifier' "$STUB_LOG"
+TF_PKG="$CONSUMER_DIR/node_modules/github-event-notifier/terraform"
+test ! -e "$TF_PKG/tfplan"
+test ! -d "$TF_PKG/.terraform"
 
 # fme profile refusal
-if AWS_PROFILE=fme run_cli status --dry-run --env-file ./.env 2>&1 | grep -q 'refusing to run with AWS profile "fme"'; then
+if AWS_PROFILE=fme run_cli status --dry-run --env-file ./.env >/tmp/fme-out 2>&1; then
+  echo "expected fme refusal to fail" >&2
+  cat /tmp/fme-out >&2
+  exit 1
+elif grep -q 'refusing to run with AWS profile "fme"' /tmp/fme-out; then
   :
 else
-  echo "expected fme refusal" >&2
+  echo "expected fme refusal message" >&2
+  cat /tmp/fme-out >&2
   exit 1
 fi
 
