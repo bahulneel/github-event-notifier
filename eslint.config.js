@@ -14,6 +14,7 @@ export default [
         process: "readonly",
         Buffer: "readonly",
         fetch: "readonly",
+        URL: "readonly",
       },
     },
     plugins: { "@typescript-eslint": tseslint },

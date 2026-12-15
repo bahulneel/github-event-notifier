@@ -18,6 +18,41 @@ function validateConfig(config: AppConfig): void {
   if (!Array.isArray(config.rules) || config.rules.length === 0) {
     throw new Error("config.rules must be a non-empty array");
   }
+  validateSubscriptionsConfig(config.subscriptions);
+}
+
+function validateSubscriptionsConfig(
+  subscriptions: AppConfig["subscriptions"],
+): void {
+  if (!subscriptions) {
+    return;
+  }
+  if (
+    !Array.isArray(subscriptions.registrants) ||
+    subscriptions.registrants.length === 0
+  ) {
+    throw new Error(
+      "config.subscriptions.registrants must be a non-empty array when subscriptions are enabled",
+    );
+  }
+  for (const r of subscriptions.registrants) {
+    if (!r.id) {
+      throw new Error("each subscriptions.registrant requires id");
+    }
+    if (!r.keySecretId && !r.keyHash) {
+      throw new Error(
+        `registrant ${r.id} requires keySecretId or keyHash`,
+      );
+    }
+    if (
+      !Array.isArray(r.allowedLabelPrefixes) ||
+      r.allowedLabelPrefixes.length === 0
+    ) {
+      throw new Error(
+        `registrant ${r.id} requires allowedLabelPrefixes`,
+      );
+    }
+  }
 }
 
 export function isRepoAllowlisted(

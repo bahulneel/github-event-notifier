@@ -19,6 +19,17 @@ resource "aws_dynamodb_table" "dedupe" {
   }
 }
 
+resource "aws_dynamodb_table" "subscriptions" {
+  name         = local.subscriptions_table_name
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "label"
+
+  attribute {
+    name = "label"
+    type = "S"
+  }
+}
+
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
     effect = "Allow"
@@ -51,6 +62,18 @@ data "aws_iam_policy_document" "lambda_execution" {
     effect    = "Allow"
     actions   = ["dynamodb:PutItem"]
     resources = [aws_dynamodb_table.dedupe.arn]
+  }
+
+  statement {
+    sid    = "SubscriptionsCrud"
+    effect = "Allow"
+    actions = [
+      "dynamodb:GetItem",
+      "dynamodb:PutItem",
+      "dynamodb:DeleteItem",
+      "dynamodb:Scan",
+    ]
+    resources = [aws_dynamodb_table.subscriptions.arn]
   }
 
   statement {
@@ -98,9 +121,10 @@ resource "aws_lambda_function" "webhook" {
 
   environment {
     variables = {
-      CONFIG_SSM_PARAMETER = var.config_ssm_parameter_name
-      DEDUPE_TABLE_NAME    = aws_dynamodb_table.dedupe.name
-      DEDUPE_TTL_SECONDS   = tostring(var.dedupe_ttl_seconds)
+      CONFIG_SSM_PARAMETER     = var.config_ssm_parameter_name
+      DEDUPE_TABLE_NAME        = aws_dynamodb_table.dedupe.name
+      DEDUPE_TTL_SECONDS       = tostring(var.dedupe_ttl_seconds)
+      SUBSCRIPTIONS_TABLE_NAME = aws_dynamodb_table.subscriptions.name
     }
   }
 }

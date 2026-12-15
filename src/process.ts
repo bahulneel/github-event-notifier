@@ -2,8 +2,16 @@ import {
   evaluateAndMaybeRerunFailedJobs,
   getMaxAttempts,
 } from "./actions/rerun-failed-jobs.js";
-import { forwardToWebhook } from "./forward.js";
+import {
+  forwardAttemptErrorMessage,
+  forwardToWebhook,
+} from "./forward.js";
 import { ruleMatchesWorkflowRun, summarizeFailedJobs } from "./matcher.js";
+import {
+  handleRegisteredForwardResult,
+  registeredLabelFromRuleName,
+  type RegisteredForwardHealthDeps,
+} from "./subscriptions/health.js";
 import type {
   ActionTakenSummary,
   AppConfig,
@@ -19,6 +27,9 @@ export type ProcessDeps = {
   config: AppConfig;
   github: GitHubClient;
   resolveSecret: (secretId: string) => Promise<string>;
+  /** Additional forward-only rules (runtime agent subscriptions). */
+  extraRules?: RuleConfig[];
+  registeredForwardHealth?: RegisteredForwardHealthDeps;
 };
 
 export type ProcessResult = {
@@ -34,8 +45,8 @@ export async function processWorkflowRun(
   const matchedRules: string[] = [];
   let forwards = 0;
 
-  const applicable = deps.config.rules.filter((rule) =>
-    rule.event === "workflow_run",
+  const applicable = [...deps.config.rules, ...(deps.extraRules ?? [])].filter(
+    (rule) => rule.event === "workflow_run",
   );
 
   let jobsCache: GitHubJob[] | undefined;
@@ -79,24 +90,52 @@ export async function processWorkflowRun(
 
   const failedJobs = jobsCache ? summarizeFailedJobs(jobsCache) : [];
 
+  const forwardedUrls = new Set<string>();
+
   for (const rule of applicable) {
     if (!matchedRules.includes(rule.name)) {
       continue;
     }
     for (const outcome of rule.outcomes) {
       if ("forward" in outcome) {
+        if (forwardedUrls.has(outcome.forward.url)) {
+          continue;
+        }
         const payload = buildForwardPayload(
           deliveryId,
           event,
           failedJobs,
           lastActionTaken,
         );
-        await forwardToWebhook(
+        const attempt = await forwardToWebhook(
           payload,
           outcome.forward,
           deps.resolveSecret,
         );
-        forwards += 1;
+        const registeredLabel = registeredLabelFromRuleName(rule.name);
+        if (registeredLabel && deps.registeredForwardHealth) {
+          await handleRegisteredForwardResult(
+            registeredLabel,
+            attempt,
+            deps.registeredForwardHealth,
+          );
+          forwardedUrls.add(outcome.forward.url);
+          if (attempt.kind === "success") {
+            forwards += 1;
+          } else {
+            console.error(
+              forwardAttemptErrorMessage(outcome.forward.url, attempt),
+            );
+          }
+        } else {
+          if (attempt.kind !== "success") {
+            throw new Error(
+              forwardAttemptErrorMessage(outcome.forward.url, attempt),
+            );
+          }
+          forwardedUrls.add(outcome.forward.url);
+          forwards += 1;
+        }
       }
     }
   }

@@ -1,5 +1,5 @@
 variable "project_name" {
-  description = "Prefix for Lambda, DynamoDB table, IAM role, and log group names"
+  description = "Prefix for Lambda, DynamoDB tables, IAM role, and log group names"
   type        = string
   default     = "github-event-notifier"
 }

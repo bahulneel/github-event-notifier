@@ -109,6 +109,88 @@ export type RuleConfig = {
   >;
 };
 
+export type SubscriptionRegistrant = {
+  id: string;
+  /** Plain API key in Secrets Manager (preferred). */
+  keySecretId?: string;
+  /** sha256 hex digest of the API key (alternative to keySecretId). */
+  keyHash?: string;
+  allowedLabelPrefixes: string[];
+};
+
+export type ForwardHealthCategory =
+  | "success"
+  | "gone"
+  | "endpoint"
+  | "rejected"
+  | "throttled"
+  | "transient";
+
+export type StreakWorstCategory = "endpoint" | "rejected" | "transient";
+
+export type SubscriptionDeliveryHealthConfig = {
+  endpointMaxConsecutiveFailures?: number;
+  rejectedMaxConsecutiveFailures?: number;
+  transientMaxConsecutiveFailures?: number;
+  transientMinFailureSpanSeconds?: number;
+  maxRetryAfterSeconds?: number;
+};
+
+export type SubscriptionStatus = "active" | "disabled";
+
+export type SubscriptionsConfig = {
+  deliveryHealth?: SubscriptionDeliveryHealthConfig;
+  /** Optional HTTPS host allowlist (exact host or `*.example.com`). */
+  forwardHostAllowlist?: string[];
+  registrants: SubscriptionRegistrant[];
+};
+
+export type RegisteredSubscriptionBody = {
+  forward: ForwardOutcomeConfig;
+  event: string;
+  action: string;
+  match?: RuleMatchConfig;
+  /** Glob patterns `owner/repo` (case-insensitive). Alias: `repoPatterns`. */
+  repos?: string[];
+  repoPatterns?: string[];
+};
+
+export type RegisteredSubscriptionPatch = {
+  forward?: Partial<ForwardOutcomeConfig>;
+  event?: string;
+  action?: string;
+  match?: RuleMatchConfig;
+  repos?: string[];
+  repoPatterns?: string[];
+};
+
+export type RegisteredSubscriptionRecord = {
+  label: string;
+  forwardUrl: string;
+  forwardSecretId?: string;
+  forwardSignatureHeader?: string;
+  event: string;
+  action: string;
+  match?: RuleMatchConfig;
+  repos?: string[];
+  status: SubscriptionStatus;
+  consecutiveFailures: number;
+  streakWorstCategory?: StreakWorstCategory;
+  firstFailureAt?: number;
+  lastFailureAt?: number;
+  lastSuccessAt?: number;
+  retryAfterUntil?: number;
+  lastStatus?: number;
+  lastCategory?: ForwardHealthCategory;
+  lastActionTaken?: string;
+  disabledReason?: string;
+  registrantId: string;
+  registeredAt: number;
+  lastReplacedAt?: number;
+  previousForwardUrlHost?: string;
+  previousRegistrantId?: string;
+};
+
 export type AppConfig = {
   allowlist: string[];
   webhookSecrets: Record<string, WebhookSecretRef>;
@@ -118,6 +200,7 @@ export type AppConfig = {
   dedupe?: {
     ttlSeconds?: number;
   };
+  subscriptions?: SubscriptionsConfig;
   rules: RuleConfig[];
 };
 

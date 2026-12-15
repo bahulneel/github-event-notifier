@@ -30,6 +30,7 @@ sequenceDiagram
 3. **Dedupe** with a DynamoDB item keyed by `X-GitHub-Delivery` and a TTL attribute (`expiresAt`). Duplicates return `200` without re-running side effects.
 4. **Match rules** on `event`, `action`, and fields such as `conclusion`, workflow name globs, failed job name substrings, and **exact** failed step names (step matching avoids treating unrelated job script failures as spot allocation failures).
 5. **Outcomes**: `forward` (HTTP POST with optional `X-Notifier-Signature` or custom header) and/or `rerun-failed-jobs`.
+6. **Optional runtime subscriptions**: AI agents register **forward-only** rules at runtime (see [Agent subscriptions API](#agent-subscriptions-api)). Static YAML rules still own reruns and other actions.
 
 ### Built-in action: `rerun-failed-jobs`
 
@@ -93,6 +94,43 @@ Uses the GitHub API: [`POST .../actions/runs/{run_id}/rerun-failed-jobs`](https:
 | `outcomes[].forward` | `url`, optional `secretId`, optional `signatureHeader` (default `X-Notifier-Signature`) |
 | `outcomes[].action` | `rerun-failed-jobs` with optional `maxAttempts` |
 
+### Runtime subscriptions (config)
+
+When `subscriptions` is present in YAML, registrants may call the REST API on the **same Lambda function URL** (distinct paths; GitHub deliveries stay on `/`).
+
+| Field | Meaning |
+|--------|---------|
+| `subscriptions.deliveryHealth.endpointMaxConsecutiveFailures` | Disable after this many consecutive countable failures when the streak’s worst category is `endpoint` (default `3`) |
+| `subscriptions.deliveryHealth.rejectedMaxConsecutiveFailures` | Same for `rejected` (default `3`) |
+| `subscriptions.deliveryHealth.transientMaxConsecutiveFailures` | Same for `transient` (default `10`) |
+| `subscriptions.deliveryHealth.transientMinFailureSpanSeconds` | Transient disable also requires first→last failure in the streak to span at least this long (default `86400`) |
+| `subscriptions.deliveryHealth.maxRetryAfterSeconds` | Cap for `Retry-After` on `408`/`429` (default `3600`) |
+| `subscriptions.forwardHostAllowlist` | Optional HTTPS host allowlist for agent forward URLs |
+| `subscriptions.registrants[].id` | Stable id stored on each subscription |
+| `subscriptions.registrants[].keySecretId` | Secrets Manager secret holding the registrant API key (preferred) |
+| `subscriptions.registrants[].keyHash` | Alternative: sha256 hex digest of the API key |
+| `subscriptions.registrants[].allowedLabelPrefixes` | Registrant may only manage labels starting with one of these prefixes |
+
+**Label takeover:** Subscriptions are keyed by a human-readable `label` (e.g. `mergeops-ci-failures`), not by agent id. `PUT` with an existing label **replaces** the forward URL, filter, and signing secret reference. The previous forward URL stops receiving events immediately. The record keeps `lastReplacedAt`, `previousForwardUrlHost`, and `previousRegistrantId` when replaced.
+
+**Delivery health (not time TTL):** Forwards use `redirect: manual` (no redirect following). Registered subscriptions are updated per delivery; static YAML forwards still fail the Lambda on error but do not maintain subscription health.
+
+| Response | Category | Effect |
+|----------|-----------|--------|
+| **2xx** | success | Reset all failure counters and `retryAfterUntil`; set `lastSuccessAt` |
+| **410 Gone** | gone | Delete subscription immediately |
+| **401, 403, 404, 405**, **301**, **308** | endpoint | Count toward shared `consecutiveFailures`; disable at endpoint threshold (default 3) |
+| **400, 413, 415, 422**, other **4xx** not above | rejected | Same; logs status + truncated body; disable at rejected threshold (default 3) |
+| **408**, **429** | throttled | Does **not** increment failures; sets `retryAfterUntil` from `Retry-After` (capped); skip forwards until then |
+| **302**, **303**, **307**, other **3xx** | transient | Count toward failures |
+| **5xx**, timeouts, DNS/network | transient | Count toward failures; disable at transient threshold (default 10) **and** streak spans at least `transientMinFailureSpanSeconds` |
+
+**Streak rule:** One shared `consecutiveFailures` counter. Each countable failure also updates `streakWorstCategory` (`endpoint` > `rejected` > `transient`). When the counter reaches the threshold for the **worst category seen in the current streak**, the label becomes **`disabled`** (still in GET; not forwarded). Any **2xx** clears the streak. **PUT** takeover or **PATCH** with a new `forward.url` re-enables and resets health fields.
+
+GET returns `status`, `consecutiveFailures`, `streakWorstCategory`, `retryAfterUntil`, `lastStatus`, `lastCategory`, `lastActionTaken`, `disabledReason`, and timestamp fields.
+
+**Security limits:** Registered rules may only **forward**. Repository globs on a subscription must stay inside the global `allowlist`. Forward URLs must be `https://`; optional host allowlist applies. Registrants authenticate with API keys (constant-time compare); failed auth returns a generic `401` without hinting whether the key or label failed.
+
 ### GitHub authentication
 
 Store a token in Secrets Manager and point `github.tokenSecretId` at it. Grant **Actions: read & write** and **Pull requests: read** on each hooked repository.
@@ -146,6 +184,7 @@ Copy [`terraform/backend.hcl.example`](terraform/backend.hcl.example) to `terraf
    - Webhook signing secret(s) shared with GitHub.
    - GitHub API token for the Lambda.
    - Optional forward signing secret for MergeOps.
+   - Optional per-registrant API keys for the [subscriptions API](#agent-subscriptions-api) (`subscriptions.registrants[].keySecretId`).
 2. **SSM config** — edit `config.example.yaml` locally, then upload:
    ```bash
    aws ssm put-parameter \
@@ -182,7 +221,20 @@ Note the output **`webhook_function_url`**. To use a zip you built elsewhere, se
 | `dedupe_ttl_seconds` | Default dedupe TTL if omitted in config |
 | `secrets_manager_name_prefix` | IAM scope for `GetSecretValue` (default `github-event-notifier/`) |
 
-IAM is least-privilege: logs on the function log group, `dynamodb:PutItem` on the dedupe table, `ssm:GetParameter` on one parameter, `secretsmanager:GetSecretValue` under the configured prefix. DynamoDB is on-demand. Lambda charges apply per invocation.
+Terraform outputs include `webhook_function_url`, `dedupe_table_name`, `subscriptions_table_name`, and `config_ssm_parameter_name`.
+
+**DynamoDB (on-demand):**
+
+| Table | Key | TTL | Purpose |
+|-------|-----|-----|---------|
+| `${project_name}-dedupe` | `deliveryId` | `expiresAt` | GitHub delivery deduplication |
+| `${project_name}-subscriptions` | `label` | — | Runtime agent forward subscriptions (health fields on item) |
+
+**Lambda environment** (set by Terraform): `CONFIG_SSM_PARAMETER`, `DEDUPE_TABLE_NAME`, `DEDUPE_TTL_SECONDS`, `SUBSCRIPTIONS_TABLE_NAME`.
+
+IAM is least-privilege: logs on the function log group; `dynamodb:PutItem` on the dedupe table; `dynamodb:GetItem`, `PutItem`, `DeleteItem`, and `Scan` on the subscriptions table; `ssm:GetParameter` on one parameter; `secretsmanager:GetSecretValue` under the configured prefix (covers webhook, GitHub token, forward signing, and registrant API keys). Lambda charges apply per invocation. Subscription API routes (`/subscriptions/*`) use the same function URL as GitHub webhooks — no extra URL configuration.
+
+To use runtime subscriptions, add the `subscriptions` block to your SSM YAML (see `config.example.yaml`) and create registrant API key secrets before agents call the API.
 
 ### Optional: Terraform-managed GitHub webhooks
 
@@ -197,6 +249,91 @@ Terraform registers **Workflow runs** only, `application/json`, active, pointing
 ### Lighter dedupe alternatives
 
 DynamoDB + TTL is the default (durable across invocations, cents per month at low volume). For single-instance experiments you could swap in an in-memory store (not durable) or document S3 conditional writes; production multi-invocation setups should keep DynamoDB.
+
+## Agent subscriptions API
+
+All routes use the **function URL** base. Authenticate with `Authorization: Bearer <api-key>` or `X-Api-Key: <api-key>`.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `PUT` | `/subscriptions/{label}` | Create or replace a forward subscription for `label` (takeover) |
+| `PATCH` | `/subscriptions/{label}` | Partial update on an existing active subscription |
+| `GET` | `/subscriptions` | List active subscriptions visible to the registrant (`?prefix=` optional) |
+| `GET` | `/subscriptions/{label}` | Get one subscription |
+| `DELETE` | `/subscriptions/{label}` | Delete a subscription |
+
+**Register or replace** (successor agent takes over the label):
+
+```bash
+curl -sS -X PUT "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "forward": {
+      "url": "https://your-agent-host.example/hooks/ci-failures",
+      "secretId": "github-event-notifier/forward/agent",
+      "signatureHeader": "X-Notifier-Signature"
+    },
+    "event": "workflow_run",
+    "action": "completed",
+    "match": { "conclusion": "failure" },
+    "repoPatterns": ["your-org/*"]
+  }'
+```
+
+`repoPatterns` (alias `repos`) accepts one or more globs (`owner/repo`, `owner/*`, `owner/prefix-*`). Patterns are validated on register/update: non-empty, max length, must fit the global allowlist; `*/*` is rejected unless the allowlist is not overly broad.
+
+**List** (only labels matching the registrant’s allowed prefixes):
+
+```bash
+curl -sS "https://YOUR_FUNCTION_URL/subscriptions?prefix=mergeops-" \
+  -H "X-Api-Key: YOUR_REGISTRANT_API_KEY"
+```
+
+**Partial update** (`PATCH` requires an existing label; keeps the current `registrantId` unless you `PUT` to take over). Send only fields to change. A new `forward.url` re-enables a `disabled` subscription and resets delivery-health counters:
+
+```bash
+curl -sS -X PATCH "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"forward":{"url":"https://your-agent-host.example/hooks/ci-failures-v2"},"match":{"conclusion":"failure"}}'
+```
+
+GET responses include delivery-health fields (`status`, `consecutiveFailures`, `streakWorstCategory`, `lastStatus`, `lastCategory`, `lastActionTaken`, `disabledReason`, `retryAfterUntil`, and failure timestamps).
+
+**Delete**:
+
+```bash
+curl -sS -X DELETE "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY"
+```
+
+At delivery time, active subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. A delivery must match the global **allowlist** and the subscription’s **repo pattern** (case-insensitive globs on `owner/name`, field `repoPatterns` or `repos`). The notifier sends **at most one forward per target URL** per GitHub delivery.
+
+### Agent prompt (`GET /prompt`)
+
+Unauthenticated instructions for AI agents. Customize with query parameters. Each configurable value in the template is a **declared placeholder**: supplied query values are substituted; omitted values appear as `<name>[^name]` with **footnotes** at the end (`accepted` descriptions). There are no hard-coded defaults in the template (including `baseUrl`).
+
+| Query | Meaning |
+|-------|---------|
+| `baseUrl` | Notifier HTTPS base URL (function URL, no trailing slash) |
+| `label` | Subscription label |
+| `webhookUrl` | Your inbound HTTPS hook URL |
+| `repoPattern` | Repo glob (e.g. `your-org/*`) |
+| `events` | GitHub event filter (e.g. `workflow_run`) |
+| `workflowAction` | GitHub action filter (e.g. `completed`) |
+| `forwardSecretIdRef` | Secrets Manager name for forward signing |
+| `forwardSignatureHeader` | Outbound HMAC header name |
+| `agentName` | Agent display name |
+| `labelPrefix` | Allowed label prefix for your registrant |
+| `format=json` | Return `{ "prompt", "placeholders" }` with per-field `supplied`, `value`, and `accepted` |
+
+Secrets are never included in the prompt body.
+
+```bash
+curl -sS "https://YOUR_FUNCTION_URL/prompt?label=mergeops-ci&repoPattern=your-org/*"
+curl -sS "https://YOUR_FUNCTION_URL/prompt?format=json"
+```
 
 ## Hook up a repository webhook
 
@@ -228,7 +365,7 @@ pnpm run bundle
 ## Cost notes
 
 - **Lambda**: per request and duration (GitHub API calls add a few hundred ms).
-- **DynamoDB**: on-demand writes per unique delivery; TTL deletes old items.
+- **DynamoDB**: on-demand writes per unique delivery, subscription changes, and forward-health updates; TTL deletes expired dedupe rows only.
 - **Secrets Manager**: per secret per month.
 - **SSM Parameter Store**: standard parameters are free tier friendly.
 - **No NAT/VPC** in the default Terraform stack.
