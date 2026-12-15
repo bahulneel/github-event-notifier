@@ -21,3 +21,17 @@ jobs:
       - run: pnpm run build
       - run: pnpm test
       - run: pnpm run lint
+      - run: pnpm run bundle
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive terraform
+      - name: Terraform validate
+        working-directory: terraform
+        env:
+          TF_VAR_aws_region: eu-west-2
+          TF_VAR_config_ssm_parameter_name: /github-event-notifier/config
+        run: |
+          terraform init -backend=false
+          terraform validate
