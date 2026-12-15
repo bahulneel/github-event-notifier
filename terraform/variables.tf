@@ -76,7 +76,7 @@ check "github_webhooks_inputs" {
       !var.manage_github_webhooks ||
       (length(var.github_webhook_repositories) > 0 &&
         (var.github_webhook_secret != "" || var.github_webhook_secret_sm_name != "") &&
-        var.github_token != "")
+      var.github_token != "")
     )
     error_message = "manage_github_webhooks requires github_token, github_webhook_repositories, and a webhook secret (variable or Secrets Manager name)."
   }
