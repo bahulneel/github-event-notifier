@@ -28,6 +28,9 @@ jobs:
           sudo apt-get install -y -qq shellcheck
           shellcheck scripts/setup.sh
       - run: bash tests/setup-script-smoke.sh
+      - run: bash tests/cli-consumer-smoke.sh
+      - name: npm git dependency install (consumer)
+        run: bash tests/cli-git-install-smoke.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"

@@ -4,11 +4,29 @@
   "private": true,
   "description": "Configurable GitHub webhook receiver on AWS Lambda",
   "type": "module",
+  "bin": {
+    "github-event-notifier": "./cli/bin/github-event-notifier.mjs"
+  },
+  "files": [
+    "cli",
+    "scripts",
+    "terraform",
+    "src",
+    "prompt",
+    "dist",
+    "config.example.yaml",
+    "package-lock.json",
+    ".npmrc",
+    "pnpm-lock.yaml",
+    "tsconfig.json"
+  ],
   "scripts": {
     "build": "tsc --noEmit",
     "bundle": "node scripts/bundle.mjs",
+    "prepare": "node scripts/prepare.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:cli-consumer": "bash tests/cli-consumer-smoke.sh",
     "lint": "eslint src tests"
   },
   "packageManager": "pnpm@10.33.4",

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo "terraform $*" >>"${STUB_LOG:-/tmp/stub.log}"
+
+args=("$@")
+chdir=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if [[ "${args[i]}" == -chdir=* ]]; then
+    chdir="${args[i]#-chdir=}"
+  fi
+done
+
+if [[ -n "$chdir" ]] && [[ "$chdir" != *"/github-event-notifier/terraform" ]]; then
+  echo "error: unexpected terraform -chdir=$chdir" >&2
+  exit 2
+fi
+
+if [[ "$*" == *" output "* ]]; then
+  echo "https://example.lambda-url.eu-west-2.on.aws/"
+fi
+exit 0
