@@ -142,11 +142,23 @@ Store a token in Secrets Manager and point `github.tokenSecretId` at it. Grant *
 
 Document your chosen approach in your internal runbooks; this repo intentionally stays account-agnostic.
 
-## Provision (Terraform)
+## First-time setup (recommended)
 
-Requirements on your laptop: [AWS CLI](https://aws.amazon.com/cli/), [Terraform](https://developer.hashicorp.com/terraform/install) **≥ 1.6**, Node **22** and [pnpm](https://pnpm.io/) (to build the Lambda bundle). Use whatever AWS credentials your shell already uses (for example a named profile via `AWS_PROFILE`); this repo does not reference a specific account or profile.
+From your laptop (macOS or Linux), with [AWS CLI](https://aws.amazon.com/cli/), [Terraform](https://developer.hashicorp.com/terraform/install) **≥ 1.6** ( **≥ 1.10** for S3 `use_lockfile`), [Node 22](https://nodejs.org/), [pnpm](https://pnpm.io/), and optionally [GitHub CLI](https://cli.github.com/) for the webhook step:
 
-Nothing in this repository provisions AWS for you automatically. Typical order:
+```bash
+cp .env.example .env
+# edit .env (profile, region, state bucket, paths — no secret values)
+./scripts/setup.sh
+```
+
+`scripts/setup.sh` reads `.env` (override with `--env-file`); **existing environment variables win** over the file. It refuses AWS profile **`fme`**, bootstraps the Terraform state bucket when missing, creates **Secrets Manager** secrets (generated webhook/registrant/forward keys; placeholder for the GitHub API token you must replace), uploads config to **SSM**, runs **`pnpm run bundle`** and **`terraform apply`**, prints the function URL plus `/`, `/prompt`, and `/subscriptions`, and can register GitHub webhooks (`GITHUB_WEBHOOK_REPOS` and/or repeated `--github-webhook owner/repo`). Flags: `--dry-run`, `--yes`, `--help`. Non-secret values you may need locally are written under `SETUP_ARTIFACTS_DIR` (mode `0600`, gitignored). Safe to re-run.
+
+## Provision (Terraform, manual)
+
+The script automates the flow below. Requirements: same tools as above. Use whatever AWS credentials your shell already uses (for example `AWS_PROFILE` in `.env`); this repo does not name a specific account or profile.
+
+Manual order:
 
 ### One-time state bucket bootstrap (your account)
 

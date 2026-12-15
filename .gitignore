@@ -6,5 +6,7 @@ terraform/.terraform/
 terraform/*.tfstate*
 *.log
 .env
+.setup-artifacts/
+terraform/terraform.tfvars
 .DS_Store
 coverage/
