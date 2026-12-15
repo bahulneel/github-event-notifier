@@ -310,6 +310,29 @@ curl -sS -X DELETE "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures
 
 At delivery time, active subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. A delivery must match the global **allowlist** and the subscription’s **repo pattern** (case-insensitive globs on `owner/name`, field `repoPatterns` or `repos`). The notifier sends **at most one forward per target URL** per GitHub delivery.
 
+### Service status (`GET /`)
+
+Unauthenticated overview of aggregate health and how to use this function URL. Same host as GitHub webhooks; **GET** only (GitHub deliveries use **POST**).
+
+| Mechanism | Effect |
+|-----------|--------|
+| `Accept: text/html` | Self-contained HTML page (typical browsers) |
+| `Accept: text/plain` | Terminal-friendly plain text |
+| `Accept: application/json` | Structured JSON (`usage` object includes routes and delivery-health summary) |
+| `?format=html`, `text`, `plain`, or `json` | Overrides `Accept` when valid |
+
+Responses include `Content-Type` for the chosen representation and `Vary: Accept`. If `Accept` is missing or `*/*` (for example default **curl**), the default is **plain text**; browsers that send `text/html` receive HTML.
+
+The payload is **public aggregate data only**: allowlist patterns, static rule count, subscription counts by state and health category, component health (config loaded, subscriptions DynamoDB reachable), and optional **this-instance** timestamps for last webhook received and last successful delivery. It never lists subscription labels, forward URLs, registrant ids, or secret names.
+
+Optional Lambda environment variables: `SERVICE_VERSION` (defaults to package version `0.1.0`) and `GIT_COMMIT` or `SOURCE_COMMIT` for deploy revision metadata.
+
+```bash
+curl -sS "https://YOUR_FUNCTION_URL/"
+curl -sS -H "Accept: application/json" "https://YOUR_FUNCTION_URL/"
+curl -sS "https://YOUR_FUNCTION_URL/?format=html"
+```
+
 ### Agent prompt (`GET /prompt`)
 
 Unauthenticated instructions for AI agents. Customize with query parameters. Each configurable value in the template is a **declared placeholder**: supplied query values are substituted; omitted values appear as `<name>[^name]` with **footnotes** at the end (`accepted` descriptions). There are no hard-coded defaults in the template (including `baseUrl`).
