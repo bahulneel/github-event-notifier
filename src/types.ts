@@ -1,0 +1,141 @@
+export type WorkflowRunEvent = {
+  action: string;
+  workflow_run: GitHubWorkflowRun;
+  repository: GitHubRepository;
+  organization?: { login: string };
+  sender: { login: string };
+};
+
+export type GitHubWorkflowRun = {
+  id: number;
+  name: string;
+  head_branch: string | null;
+  head_sha: string;
+  run_number: number;
+  run_attempt: number;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  html_url: string;
+  pull_requests: GitHubPullRequestRef[];
+};
+
+export type GitHubPullRequestRef = {
+  number: number;
+  head: { ref: string; sha: string };
+  base: { ref: string };
+};
+
+export type GitHubRepository = {
+  full_name: string;
+  name: string;
+  owner: { login: string };
+};
+
+export type GitHubJob = {
+  id: number;
+  name: string;
+  conclusion: string | null;
+  status: string;
+  steps?: GitHubStep[];
+};
+
+export type GitHubStep = {
+  name: string;
+  conclusion: string | null;
+  status: string;
+  number: number;
+};
+
+export type FailedJobSummary = {
+  name: string;
+  id: number;
+  failedSteps: { name: string; number: number }[];
+};
+
+export type ForwardPayload = {
+  deliveryId: string;
+  repo: string;
+  event: string;
+  workflowName: string;
+  runId: number;
+  htmlUrl: string;
+  runAttempt: number;
+  branch: string | null;
+  pullRequestNumbers: number[];
+  headSha: string;
+  conclusion: string | null;
+  failedJobs: FailedJobSummary[];
+  actionTaken: ActionTakenSummary;
+};
+
+export type ActionTakenSummary = {
+  type: "rerun-failed-jobs" | "none";
+  requested: boolean;
+  skippedReason?: string;
+  stuck?: boolean;
+};
+
+export type WebhookSecretRef = {
+  secretId: string;
+};
+
+export type ForwardOutcomeConfig = {
+  url: string;
+  secretId?: string;
+  signatureHeader?: string;
+};
+
+export type RerunOutcomeConfig = {
+  action: "rerun-failed-jobs";
+  maxAttempts?: number;
+};
+
+export type RuleMatchConfig = {
+  conclusion?: string;
+  workflowNamePattern?: string;
+  failedJobNameContains?: string;
+  failedStepNameExact?: string;
+};
+
+export type RuleConfig = {
+  name: string;
+  event: string;
+  action: string;
+  match?: RuleMatchConfig;
+  outcomes: Array<
+    | { forward: ForwardOutcomeConfig }
+    | RerunOutcomeConfig
+  >;
+};
+
+export type AppConfig = {
+  allowlist: string[];
+  webhookSecrets: Record<string, WebhookSecretRef>;
+  github: {
+    tokenSecretId: string;
+  };
+  dedupe?: {
+    ttlSeconds?: number;
+  };
+  rules: RuleConfig[];
+};
+
+export type GitHubClient = {
+  getWorkflowRun(
+    owner: string,
+    repo: string,
+    runId: number,
+  ): Promise<GitHubWorkflowRun>;
+  getWorkflowRunJobs(
+    owner: string,
+    repo: string,
+    runId: number,
+  ): Promise<GitHubJob[]>;
+  rerunFailedJobs(owner: string, repo: string, runId: number): Promise<void>;
+  getPullRequest(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<{ state: string; merged: boolean }>;
+};

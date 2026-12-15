@@ -1,0 +1,48 @@
+# Copy to SSM (or another store) when you provision. Placeholders only — no secrets here.
+
+allowlist:
+  - "your-org/*"
+  - "your-org/example-repo"
+
+# Webhook signing secrets live in Secrets Manager. Keys: full "owner/repo", org "owner", or "*" default.
+webhookSecrets:
+  "your-org":
+    secretId: "github-event-notifier/webhook/your-org"
+  "*":
+    secretId: "github-event-notifier/webhook/default"
+
+github:
+  # Fine-grained PAT or GitHub App installation token (rotated via Secrets Manager).
+  tokenSecretId: "github-event-notifier/github-token"
+
+dedupe:
+  ttlSeconds: 604800 # 7 days
+
+rules:
+  # 1) Notify MergeOps (or any inbound webhook) on every failed workflow run.
+  - name: forward-all-workflow-failures
+    event: workflow_run
+    action: completed
+    match:
+      conclusion: failure
+    outcomes:
+      - forward:
+          url: "https://your-mergeops-host.example/hooks/inbound/REPLACE_ME"
+          secretId: "github-event-notifier/forward/mergeops"
+          signatureHeader: "X-Notifier-Signature"
+
+  # 2) Spot runner exhaustion: rerun failed jobs (up to 3 attempts) and forward.
+  - name: spot-runner-launch-failure-rerun
+    event: workflow_run
+    action: completed
+    match:
+      conclusion: failure
+      failedJobNameContains: "Start EC2 self-hosted runner"
+      failedStepNameExact: "Fail when all spot launch attempts failed"
+    outcomes:
+      - action: rerun-failed-jobs
+        maxAttempts: 3
+      - forward:
+          url: "https://your-mergeops-host.example/hooks/inbound/REPLACE_ME"
+          secretId: "github-event-notifier/forward/mergeops"
+          signatureHeader: "X-Notifier-Signature"

@@ -1,0 +1,28 @@
+{
+  "action": "completed",
+  "workflow_run": {
+    "id": 12345678901,
+    "name": "CI",
+    "head_branch": "feature/spot-fix",
+    "head_sha": "abc123def456",
+    "run_number": 42,
+    "run_attempt": 1,
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "failure",
+    "html_url": "https://github.com/your-org/example-repo/actions/runs/12345678901",
+    "pull_requests": [
+      {
+        "number": 99,
+        "head": { "ref": "feature/spot-fix", "sha": "abc123def456" },
+        "base": { "ref": "main" }
+      }
+    ]
+  },
+  "repository": {
+    "full_name": "your-org/example-repo",
+    "name": "example-repo",
+    "owner": { "login": "your-org" }
+  },
+  "sender": { "login": "octocat" }
+}
