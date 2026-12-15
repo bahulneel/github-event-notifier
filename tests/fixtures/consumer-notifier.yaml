@@ -1,0 +1,27 @@
+allowlist:
+  - "test-org/*"
+
+webhookSecrets:
+  "test-org":
+    secretId: "github-event-notifier/webhook/test-org"
+
+github:
+  tokenSecretId: "github-event-notifier/github-token"
+
+subscriptions:
+  registrants:
+    - id: test-pool
+      keySecretId: "github-event-notifier/subscription-keys/test-pool"
+      allowedLabelPrefixes:
+        - "ci-"
+
+rules:
+  - name: failures
+    event: workflow_run
+    action: completed
+    match:
+      conclusion: failure
+    outcomes:
+      - forward:
+          url: "https://example.test/hook"
+          secretId: "github-event-notifier/forward/test"

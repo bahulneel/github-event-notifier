@@ -28,6 +28,8 @@ jobs:
           sudo apt-get install -y -qq shellcheck
           shellcheck scripts/setup.sh
       - run: bash tests/setup-script-smoke.sh
+      - run: chmod +x tests/stubs/* tests/cli-consumer-pack.sh
+      - run: bash tests/cli-consumer-pack.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"

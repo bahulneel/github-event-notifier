@@ -142,17 +142,58 @@ Store a token in Secrets Manager and point `github.tokenSecretId` at it. Grant *
 
 Document your chosen approach in your internal runbooks; this repo intentionally stays account-agnostic.
 
-## First-time setup (recommended)
+## Install in another repo
 
-From your laptop (macOS or Linux), with [AWS CLI](https://aws.amazon.com/cli/), [Terraform](https://developer.hashicorp.com/terraform/install) **≥ 1.6** ( **≥ 1.10** for S3 `use_lockfile`), [Node 22](https://nodejs.org/), [pnpm](https://pnpm.io/), and optionally [GitHub CLI](https://cli.github.com/) for the webhook step:
+Install from GitHub without npm publish (pin a commit SHA):
+
+```bash
+npm i -D github:bahulneel/github-event-notifier#<sha>
+```
+
+The package **`prepare`** script builds the Lambda bundle (`dist/handler.mjs`) and ships `terraform/`, `cli/`, and `scripts/`. In your consumer repo:
+
+```bash
+cp node_modules/github-event-notifier/.env.example .env
+# edit .env — no secret values
+cp path/to/your-notifier.yaml config/notifier.yaml
+
+npx github-event-notifier setup \
+  --env-file .env \
+  --config config/notifier.yaml
+```
+
+All commands use **your cwd** for `.env`, `--config`, `./.setup-artifacts`, and `./.github-event-notifier` (Terraform plugin data + generated `backend.hcl` / `terraform.tfvars`). The installed package directory is only read for Terraform modules and bundling. Remote state stays in the S3 bucket from `.env`.
+
+## CLI commands
+
+`github-event-notifier` (also via `./scripts/setup.sh` for `setup` only). **Shared flags on every command:** `--env-file`, `--config`, `--dry-run`. Refuses `AWS_PROFILE=fme`.
+
+| Command | Purpose |
+|---------|---------|
+| `setup` | First-time: state bucket, generated secrets, SSM, bundle, `terraform apply`, optional `gh` webhooks (`--yes`, `--github-webhook owner/repo`) |
+| `deploy` | Rebuild bundle + `terraform apply` (no new secrets / no bucket bootstrap) |
+| `update` | SSM config from `--config`, create **new** secrets only, `terraform apply` (no bundle) |
+| `status` | `terraform output` + `GET /?format=json` (or `--format text`) — read-only |
+| `remove` | `terraform destroy` — type `PROJECT_NAME` to confirm, or `--yes`; keeps state bucket and secrets unless `--purge-state` / `--purge-secrets`; removes `gh` webhooks recorded in setup manifest |
+
+Also: `--version`, `--help`.
+
+```bash
+npx github-event-notifier setup --dry-run --env-file .env --config config/notifier.yaml
+```
+
+## First-time setup (this repo)
+
+Clone and use the CLI directly, or keep using the wrapper:
 
 ```bash
 cp .env.example .env
 # edit .env (profile, region, state bucket, paths — no secret values)
-./scripts/setup.sh
+npx github-event-notifier setup
+# or: ./scripts/setup.sh
 ```
 
-`scripts/setup.sh` reads `.env` (override with `--env-file`); **existing environment variables win** over the file. It refuses AWS profile **`fme`**, bootstraps the Terraform state bucket when missing, creates **Secrets Manager** secrets (generated webhook/registrant/forward keys; placeholder for the GitHub API token you must replace), uploads config to **SSM**, runs **`pnpm run bundle`** and **`terraform apply`**, prints the function URL plus `/`, `/prompt`, and `/subscriptions`, and can register GitHub webhooks (`GITHUB_WEBHOOK_REPOS` and/or repeated `--github-webhook owner/repo`). Flags: `--dry-run`, `--yes`, `--help`. Non-secret values you may need locally are written under `SETUP_ARTIFACTS_DIR` (mode `0600`, gitignored). Safe to re-run.
+Requires [AWS CLI](https://aws.amazon.com/cli/), [Terraform](https://developer.hashicorp.com/terraform/install) **≥ 1.6** (**≥ 1.10** for S3 `use_lockfile`), [Node 22](https://nodejs.org/), and optionally [GitHub CLI](https://cli.github.com/) for webhook registration. **Existing environment variables win** over `.env`. Generated secret values are never printed to stdout; first-time copies may be written under `SETUP_ARTIFACTS_DIR` (mode `0600`, gitignored). Safe to re-run.
 
 ## Provision (Terraform, manual)
 

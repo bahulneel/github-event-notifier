@@ -7,6 +7,8 @@ terraform/*.tfstate*
 *.log
 .env
 .setup-artifacts/
+.github-event-notifier/
 terraform/terraform.tfvars
 .DS_Store
 coverage/
+*.tgz

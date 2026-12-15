@@ -1,0 +1,8 @@
+#!/bin/sh
+LOG="${CLI_STUB_LOG:-/tmp/cli-stub-terraform.log}"
+echo "terraform $*" >>"$LOG"
+case "$1" in
+  init|plan|apply|destroy) exit 0 ;;
+  output) echo "https://fn.example.test/" ;;
+esac
+exit 0
