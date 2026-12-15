@@ -22,6 +22,12 @@ jobs:
       - run: pnpm test
       - run: pnpm run lint
       - run: pnpm run bundle
+      - name: Shellcheck setup.sh
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck scripts/setup.sh
+      - run: bash tests/setup-script-smoke.sh
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.10.5"
