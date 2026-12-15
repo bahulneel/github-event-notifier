@@ -118,9 +118,28 @@ export type SubscriptionRegistrant = {
   allowedLabelPrefixes: string[];
 };
 
+export type ForwardHealthCategory =
+  | "success"
+  | "gone"
+  | "endpoint"
+  | "rejected"
+  | "throttled"
+  | "transient";
+
+export type StreakWorstCategory = "endpoint" | "rejected" | "transient";
+
+export type SubscriptionDeliveryHealthConfig = {
+  endpointMaxConsecutiveFailures?: number;
+  rejectedMaxConsecutiveFailures?: number;
+  transientMaxConsecutiveFailures?: number;
+  transientMinFailureSpanSeconds?: number;
+  maxRetryAfterSeconds?: number;
+};
+
+export type SubscriptionStatus = "active" | "disabled";
+
 export type SubscriptionsConfig = {
-  defaultTtlSeconds?: number;
-  maxTtlSeconds?: number;
+  deliveryHealth?: SubscriptionDeliveryHealthConfig;
   /** Optional HTTPS host allowlist (exact host or `*.example.com`). */
   forwardHostAllowlist?: string[];
   registrants: SubscriptionRegistrant[];
@@ -132,7 +151,6 @@ export type RegisteredSubscriptionBody = {
   action: string;
   match?: RuleMatchConfig;
   repos?: string[];
-  expiresInSeconds?: number;
 };
 
 export type RegisteredSubscriptionPatch = {
@@ -141,7 +159,6 @@ export type RegisteredSubscriptionPatch = {
   action?: string;
   match?: RuleMatchConfig;
   repos?: string[];
-  expiresInSeconds?: number;
 };
 
 export type RegisteredSubscriptionRecord = {
@@ -153,7 +170,17 @@ export type RegisteredSubscriptionRecord = {
   action: string;
   match?: RuleMatchConfig;
   repos?: string[];
-  expiresAt: number;
+  status: SubscriptionStatus;
+  consecutiveFailures: number;
+  streakWorstCategory?: StreakWorstCategory;
+  firstFailureAt?: number;
+  lastFailureAt?: number;
+  lastSuccessAt?: number;
+  retryAfterUntil?: number;
+  lastStatus?: number;
+  lastCategory?: ForwardHealthCategory;
+  lastActionTaken?: string;
+  disabledReason?: string;
   registrantId: string;
   registeredAt: number;
   lastReplacedAt?: number;

@@ -4,7 +4,7 @@ import type { SubscriptionStore } from "./store.js";
 const DEFAULT_CACHE_TTL_MS = 45_000;
 
 export type CachedSubscriptionLoader = {
-  loadActive(): Promise<RegisteredSubscriptionRecord[]>;
+  loadAll(): Promise<RegisteredSubscriptionRecord[]>;
   invalidate(): void;
 };
 
@@ -16,12 +16,12 @@ export function createSubscriptionCache(
   let cachedAt = 0;
 
   return {
-    async loadActive() {
+    async loadAll() {
       const now = Date.now();
       if (cached && now - cachedAt < ttlMs) {
         return cached;
       }
-      cached = await store.listActive();
+      cached = await store.listAll();
       cachedAt = now;
       return cached;
     },

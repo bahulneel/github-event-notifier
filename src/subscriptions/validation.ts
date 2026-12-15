@@ -1,4 +1,5 @@
 import { isRepoAllowlisted } from "../config.js";
+import { freshHealthState } from "./health.js";
 import type {
   AppConfig,
   ForwardOutcomeConfig,
@@ -127,17 +128,6 @@ export function normalizeSubscriptionBody(
   };
 }
 
-export function resolveSubscriptionTtlSeconds(
-  requested: number | undefined,
-  subscriptions: SubscriptionsConfig,
-): number {
-  const defaultTtl =
-    subscriptions.defaultTtlSeconds ?? 7 * 24 * 60 * 60;
-  const maxTtl = subscriptions.maxTtlSeconds ?? defaultTtl;
-  const ttl = requested ?? defaultTtl;
-  return Math.min(Math.max(1, ttl), maxTtl);
-}
-
 export function subscriptionAppliesToRepo(
   repos: string[] | undefined,
   fullName: string,
@@ -181,23 +171,16 @@ export function normalizedFromRecord(
   };
 }
 
-export function isRenewOnlyPatch(patch: RegisteredSubscriptionPatch): boolean {
-  return Object.keys(patch).length === 0;
-}
-
 export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatch | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
   }
   const body = raw as Record<string, unknown>;
+  if ("expiresInSeconds" in body) {
+    return null;
+  }
   const patch: RegisteredSubscriptionPatch = {};
 
-  if ("expiresInSeconds" in body) {
-    if (typeof body.expiresInSeconds !== "number") {
-      return null;
-    }
-    patch.expiresInSeconds = body.expiresInSeconds;
-  }
   if ("event" in body) {
     if (typeof body.event !== "string") {
       return null;
@@ -249,25 +232,28 @@ export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatc
     patch.forward = forward;
   }
 
+  const allowedTop = new Set([
+    "forward",
+    "event",
+    "action",
+    "match",
+    "repos",
+  ]);
+  if (Object.keys(body).some((k) => !allowedTop.has(k))) {
+    return null;
+  }
+
   return patch;
 }
 
 export function mergeSubscriptionPatch(
   existing: RegisteredSubscriptionRecord,
   patch: RegisteredSubscriptionPatch,
-  subscriptions: SubscriptionsConfig,
-  now: number,
 ): RegisteredSubscriptionRecord {
-  let expiresAt = existing.expiresAt;
-  if (isRenewOnlyPatch(patch)) {
-    expiresAt = now + resolveSubscriptionTtlSeconds(undefined, subscriptions);
-  } else if (patch.expiresInSeconds !== undefined) {
-    expiresAt =
-      now + resolveSubscriptionTtlSeconds(patch.expiresInSeconds, subscriptions);
-  }
-
   const forwardPatch = patch.forward;
   const forwardUrl = forwardPatch?.url ?? existing.forwardUrl;
+  const forwardUrlChanged =
+    forwardPatch?.url !== undefined && forwardPatch.url !== existing.forwardUrl;
   const forwardSecretId =
     forwardPatch && "secretId" in forwardPatch
       ? forwardPatch.secretId
@@ -294,6 +280,6 @@ export function mergeSubscriptionPatch(
     action: actionName,
     match,
     repos,
-    expiresAt,
+    ...(forwardUrlChanged ? freshHealthState() : {}),
   };
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { hashApiKey } from "../../src/subscriptions/auth.js";
 import { createSubscriptionCache } from "../../src/subscriptions/cache.js";
 import {
@@ -30,8 +30,9 @@ function baseConfig(): AppConfig {
     webhookSecrets: { "*": { secretId: "wh" } },
     github: { tokenSecretId: "gh" },
     subscriptions: {
-      defaultTtlSeconds: 3600,
-      maxTtlSeconds: 7200,
+      deliveryHealth: {
+        transientMinFailureSpanSeconds: 3600,
+      },
       forwardHostAllowlist: ["agent-hook.example"],
       registrants: [
         {
@@ -56,14 +57,7 @@ function event(
   method: string,
   path: string,
   body?: unknown,
-  options?: { omitBody?: boolean },
 ): APIGatewayProxyEventV2 {
-  const bodyValue =
-    options?.omitBody === true
-      ? undefined
-      : body === undefined
-        ? undefined
-        : JSON.stringify(body);
   return {
     version: "2.0",
     routeKey: "$default",
@@ -91,7 +85,7 @@ function event(
       timeEpoch: 0,
     },
     isBase64Encoded: false,
-    body: bodyValue,
+    body: body === undefined ? undefined : JSON.stringify(body),
   };
 }
 
@@ -112,9 +106,8 @@ describe("subscription routes", () => {
   it("registers and replaces by label with takeover metadata", async () => {
     const store = createMemorySubscriptionStore();
     const cache = createSubscriptionCache(store, 60_000);
-    const config = baseConfig();
     const deps = {
-      config,
+      config: baseConfig(),
       store,
       cache,
       resolveSecret: createMapSecretResolver({}).getSecretString,
@@ -134,6 +127,7 @@ describe("subscription routes", () => {
 
     const body1 = JSON.parse(resultBody(put1));
     expect(body1.registrantId).toBe("agent-1");
+    expect(body1.status).toBe("active");
 
     const put2 = await handleSubscriptionRequest(
       event("PUT", "/subscriptions/ci-agent-failures", {
@@ -147,7 +141,7 @@ describe("subscription routes", () => {
     const body2 = JSON.parse(resultBody(put2));
     expect(body2.forward.url).toContain("/b");
     expect(body2.previousForwardUrlHost).toBe("agent-hook.example");
-    expect(body2.lastReplacedAt).toBeDefined();
+    expect(body2.consecutiveFailures).toBe(0);
   });
 
   it("rejects forward-only violations and prefix scope", async () => {
@@ -184,42 +178,7 @@ describe("subscription routes", () => {
     expect(statusCode(rerunAttempt)).toBe(400);
   });
 
-  it("PATCH renews with default TTL and keeps registrant", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2020-01-01T00:00:00Z"));
-    const store = createMemorySubscriptionStore();
-    const cache = createSubscriptionCache(store);
-    const deps = {
-      config: baseConfig(),
-      store,
-      cache,
-      resolveSecret: createMapSecretResolver({}).getSecretString,
-    };
-    const putRes = await handleSubscriptionRequest(
-      event("PUT", "/subscriptions/ci-agent-renew", {
-        forward: { url: "https://agent-hook.example/a" },
-        event: "workflow_run",
-        action: "completed",
-      }),
-      { kind: "put", label: "ci-agent-renew" },
-      deps,
-    );
-    const putBody = JSON.parse(resultBody(putRes));
-    vi.advanceTimersByTime(1000);
-    const renewed = await handleSubscriptionRequest(
-      event("PATCH", "/subscriptions/ci-agent-renew", {}),
-      { kind: "patch", label: "ci-agent-renew" },
-      deps,
-    );
-    expect(statusCode(renewed)).toBe(200);
-    const body = JSON.parse(resultBody(renewed));
-    expect(body.expiresAt).toBeGreaterThan(1577836800);
-    expect(body.registrantId).toBe(putBody.registrantId);
-    expect(body.registeredAt).toBe(putBody.registeredAt);
-    vi.useRealTimers();
-  });
-
-  it("PATCH partial forward update and 404 when missing", async () => {
+  it("PATCH keeps registrant and exposes health fields on GET", async () => {
     const store = createMemorySubscriptionStore();
     const cache = createSubscriptionCache(store);
     const deps = {
@@ -230,13 +189,9 @@ describe("subscription routes", () => {
     };
     await handleSubscriptionRequest(
       event("PUT", "/subscriptions/ci-agent-patch", {
-        forward: {
-          url: "https://agent-hook.example/original",
-          secretId: "secret-a",
-        },
+        forward: { url: "https://agent-hook.example/original" },
         event: "workflow_run",
         action: "completed",
-        match: { conclusion: "failure" },
       }),
       { kind: "put", label: "ci-agent-patch" },
       deps,
@@ -244,7 +199,6 @@ describe("subscription routes", () => {
     const patched = await handleSubscriptionRequest(
       event("PATCH", "/subscriptions/ci-agent-patch", {
         forward: { url: "https://agent-hook.example/updated" },
-        match: { workflowNamePattern: "CI" },
       }),
       { kind: "patch", label: "ci-agent-patch" },
       deps,
@@ -252,9 +206,16 @@ describe("subscription routes", () => {
     expect(statusCode(patched)).toBe(200);
     const body = JSON.parse(resultBody(patched));
     expect(body.forward.url).toContain("updated");
-    expect(body.forward.secretId).toBe("secret-a");
-    expect(body.match.workflowNamePattern).toBe("CI");
-    expect(body.match.conclusion).toBe("failure");
+    expect(body.status).toBe("active");
+    expect(body.consecutiveFailures).toBe(0);
+
+    const getRes = await handleSubscriptionRequest(
+      event("GET", "/subscriptions/ci-agent-patch"),
+      { kind: "get", label: "ci-agent-patch" },
+      deps,
+    );
+    const getBody = JSON.parse(resultBody(getRes));
+    expect(getBody.lastSuccessAt).toBeUndefined();
 
     const missing = await handleSubscriptionRequest(
       event("PATCH", "/subscriptions/ci-agent-missing", {}),

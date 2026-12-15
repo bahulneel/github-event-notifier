@@ -28,11 +28,6 @@ resource "aws_dynamodb_table" "subscriptions" {
     name = "label"
     type = "S"
   }
-
-  ttl {
-    attribute_name = "expiresAt"
-    enabled        = true
-  }
 }
 
 data "aws_iam_policy_document" "lambda_assume" {

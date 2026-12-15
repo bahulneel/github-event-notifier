@@ -42,7 +42,6 @@ subscriptions:
       event: "workflow_run",
       action: "completed",
       match: { conclusion: "failure" },
-      expiresAt: Math.floor(Date.now() / 1000) + 3600,
       registrantId: "a",
       registeredAt: Math.floor(Date.now() / 1000),
     });
@@ -77,17 +76,17 @@ subscriptions:
     vi.unstubAllGlobals();
   });
 
-  it("ignores expired registered rules", () => {
+  it("ignores disabled registered rules", () => {
     const record = buildSubscriptionRecord({
-      label: "ci-expired",
+      label: "ci-disabled",
       forwardUrl: "https://agent.example/h",
       event: "workflow_run",
       action: "completed",
-      expiresAt: 1,
       registrantId: "a",
       registeredAt: 1,
     });
-    const rules = registeredRecordsToRules([record], "org/repo", 99999);
+    record.status = "disabled";
+    const rules = registeredRecordsToRules([record], "org/repo");
     expect(rules).toHaveLength(0);
   });
 });

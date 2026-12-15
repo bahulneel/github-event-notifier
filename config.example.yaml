@@ -20,8 +20,12 @@ dedupe:
 
 # Optional: runtime agent forward subscriptions (forward-only; reruns stay in static rules).
 subscriptions:
-  defaultTtlSeconds: 604800 # 7 days
-  maxTtlSeconds: 1209600 # 14 days
+  deliveryHealth:
+    endpointMaxConsecutiveFailures: 3
+    rejectedMaxConsecutiveFailures: 3
+    transientMaxConsecutiveFailures: 10
+    transientMinFailureSpanSeconds: 86400 # 24h minimum span for transient streaks
+    maxRetryAfterSeconds: 3600
   forwardHostAllowlist:
     - "your-automation-host.example"
     - "*.your-automation-host.example"

@@ -9,7 +9,6 @@ import { createMapSecretResolver } from "../../src/secrets.js";
 import type { SubscriptionsConfig } from "../../src/types.js";
 
 const subscriptions: SubscriptionsConfig = {
-  defaultTtlSeconds: 3600,
   registrants: [
     {
       id: "pool-a",

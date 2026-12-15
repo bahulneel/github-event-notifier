@@ -4,34 +4,36 @@ import {
   parseSubscriptionPatch,
 } from "../../src/subscriptions/validation.js";
 import { buildSubscriptionRecord } from "../../src/subscriptions/store.js";
-import type { SubscriptionsConfig } from "../../src/types.js";
-
-const subs: SubscriptionsConfig = {
-  defaultTtlSeconds: 100,
-  maxTtlSeconds: 200,
-  registrants: [],
-};
 
 describe("subscription PATCH merge", () => {
   it("parses partial patch bodies", () => {
-    expect(parseSubscriptionPatch({ expiresInSeconds: 50 })).toEqual({
-      expiresInSeconds: 50,
+    expect(parseSubscriptionPatch({ match: { conclusion: "failure" } })).toEqual({
+      match: { conclusion: "failure" },
     });
-    expect(parseSubscriptionPatch({ event: "issue_comment" })).not.toBeNull();
+    expect(parseSubscriptionPatch({ expiresInSeconds: 50 })).toBeNull();
   });
 
-  it("empty patch renews TTL from default", () => {
+  it("re-enables health when forward URL changes", () => {
     const base = buildSubscriptionRecord({
       label: "ci-x",
-      forwardUrl: "https://example.com/h",
+      forwardUrl: "https://example.com/old",
       event: "workflow_run",
       action: "completed",
-      expiresAt: 10,
       registrantId: "a",
       registeredAt: 1,
     });
-    const merged = mergeSubscriptionPatch(base, {}, subs, 1000);
-    expect(merged.expiresAt).toBe(1100);
-    expect(merged.registrantId).toBe("a");
+    const disabled = {
+      ...base,
+      status: "disabled" as const,
+      consecutiveFailures: 10,
+      firstFailureAt: 1,
+      lastFailureAt: 99,
+    };
+    const merged = mergeSubscriptionPatch(disabled, {
+      forward: { url: "https://example.com/new" },
+    });
+    expect(merged.forwardUrl).toContain("/new");
+    expect(merged.status).toBe("active");
+    expect(merged.consecutiveFailures).toBe(0);
   });
 });

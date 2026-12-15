@@ -100,8 +100,11 @@ When `subscriptions` is present in YAML, registrants may call the REST API on th
 
 | Field | Meaning |
 |--------|---------|
-| `subscriptions.defaultTtlSeconds` | Default `expiresAt` for new or renewed subscriptions (e.g. `604800`) |
-| `subscriptions.maxTtlSeconds` | Upper bound for `expiresInSeconds` on register/PATCH |
+| `subscriptions.deliveryHealth.endpointMaxConsecutiveFailures` | Disable after this many consecutive countable failures when the streak’s worst category is `endpoint` (default `3`) |
+| `subscriptions.deliveryHealth.rejectedMaxConsecutiveFailures` | Same for `rejected` (default `3`) |
+| `subscriptions.deliveryHealth.transientMaxConsecutiveFailures` | Same for `transient` (default `10`) |
+| `subscriptions.deliveryHealth.transientMinFailureSpanSeconds` | Transient disable also requires first→last failure in the streak to span at least this long (default `86400`) |
+| `subscriptions.deliveryHealth.maxRetryAfterSeconds` | Cap for `Retry-After` on `408`/`429` (default `3600`) |
 | `subscriptions.forwardHostAllowlist` | Optional HTTPS host allowlist for agent forward URLs |
 | `subscriptions.registrants[].id` | Stable id stored on each subscription |
 | `subscriptions.registrants[].keySecretId` | Secrets Manager secret holding the registrant API key (preferred) |
@@ -109,6 +112,22 @@ When `subscriptions` is present in YAML, registrants may call the REST API on th
 | `subscriptions.registrants[].allowedLabelPrefixes` | Registrant may only manage labels starting with one of these prefixes |
 
 **Label takeover:** Subscriptions are keyed by a human-readable `label` (e.g. `mergeops-ci-failures`), not by agent id. `PUT` with an existing label **replaces** the forward URL, filter, and signing secret reference. The previous forward URL stops receiving events immediately. The record keeps `lastReplacedAt`, `previousForwardUrlHost`, and `previousRegistrantId` when replaced.
+
+**Delivery health (not time TTL):** Forwards use `redirect: manual` (no redirect following). Registered subscriptions are updated per delivery; static YAML forwards still fail the Lambda on error but do not maintain subscription health.
+
+| Response | Category | Effect |
+|----------|-----------|--------|
+| **2xx** | success | Reset all failure counters and `retryAfterUntil`; set `lastSuccessAt` |
+| **410 Gone** | gone | Delete subscription immediately |
+| **401, 403, 404, 405**, **301**, **308** | endpoint | Count toward shared `consecutiveFailures`; disable at endpoint threshold (default 3) |
+| **400, 413, 415, 422**, other **4xx** not above | rejected | Same; logs status + truncated body; disable at rejected threshold (default 3) |
+| **408**, **429** | throttled | Does **not** increment failures; sets `retryAfterUntil` from `Retry-After` (capped); skip forwards until then |
+| **302**, **303**, **307**, other **3xx** | transient | Count toward failures |
+| **5xx**, timeouts, DNS/network | transient | Count toward failures; disable at transient threshold (default 10) **and** streak spans at least `transientMinFailureSpanSeconds` |
+
+**Streak rule:** One shared `consecutiveFailures` counter. Each countable failure also updates `streakWorstCategory` (`endpoint` > `rejected` > `transient`). When the counter reaches the threshold for the **worst category seen in the current streak**, the label becomes **`disabled`** (still in GET; not forwarded). Any **2xx** clears the streak. **PUT** takeover or **PATCH** with a new `forward.url` re-enables and resets health fields.
+
+GET returns `status`, `consecutiveFailures`, `streakWorstCategory`, `retryAfterUntil`, `lastStatus`, `lastCategory`, `lastActionTaken`, `disabledReason`, and timestamp fields.
 
 **Security limits:** Registered rules may only **forward**. Repository globs on a subscription must stay inside the global `allowlist`. Forward URLs must be `https://`; optional host allowlist applies. Registrants authenticate with API keys (constant-time compare); failed auth returns a generic `401` without hinting whether the key or label failed.
 
@@ -209,7 +228,7 @@ Terraform outputs include `webhook_function_url`, `dedupe_table_name`, `subscrip
 | Table | Key | TTL | Purpose |
 |-------|-----|-----|---------|
 | `${project_name}-dedupe` | `deliveryId` | `expiresAt` | GitHub delivery deduplication |
-| `${project_name}-subscriptions` | `label` | `expiresAt` | Runtime agent forward subscriptions |
+| `${project_name}-subscriptions` | `label` | — | Runtime agent forward subscriptions (health fields on item) |
 
 **Lambda environment** (set by Terraform): `CONFIG_SSM_PARAMETER`, `DEDUPE_TABLE_NAME`, `DEDUPE_TTL_SECONDS`, `SUBSCRIPTIONS_TABLE_NAME`.
 
@@ -258,8 +277,7 @@ curl -sS -X PUT "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
     "event": "workflow_run",
     "action": "completed",
     "match": { "conclusion": "failure" },
-    "repos": ["your-org/*"],
-    "expiresInSeconds": 604800
+    "repos": ["your-org/*"]
   }'
 ```
 
@@ -270,23 +288,16 @@ curl -sS "https://YOUR_FUNCTION_URL/subscriptions?prefix=mergeops-" \
   -H "X-Api-Key: YOUR_REGISTRANT_API_KEY"
 ```
 
-**Partial update or renew** (`PATCH` requires an existing, unexpired label; keeps the current `registrantId` unless you `PUT` to take over). Send only the fields to change. An **empty body** (or `{}`) extends `expiresAt` by `defaultTtlSeconds`; you can also set `expiresInSeconds` explicitly:
+**Partial update** (`PATCH` requires an existing label; keeps the current `registrantId` unless you `PUT` to take over). Send only fields to change. A new `forward.url` re-enables a `disabled` subscription and resets delivery-health counters:
 
 ```bash
 curl -sS -X PATCH "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
   -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"forward":{"url":"https://your-agent-host.example/hooks/ci-failures-v2"},"expiresInSeconds":604800}'
+  -d '{"forward":{"url":"https://your-agent-host.example/hooks/ci-failures-v2"},"match":{"conclusion":"failure"}}'
 ```
 
-Renew with default TTL only:
-
-```bash
-curl -sS -X PATCH "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
-  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{}'
-```
+GET responses include delivery-health fields (`status`, `consecutiveFailures`, `streakWorstCategory`, `lastStatus`, `lastCategory`, `lastActionTaken`, `disabledReason`, `retryAfterUntil`, and failure timestamps).
 
 **Delete**:
 
@@ -327,7 +338,7 @@ pnpm run bundle
 ## Cost notes
 
 - **Lambda**: per request and duration (GitHub API calls add a few hundred ms).
-- **DynamoDB**: on-demand writes per unique delivery and per subscription change; TTL deletes expired dedupe and subscription rows.
+- **DynamoDB**: on-demand writes per unique delivery, subscription changes, and forward-health updates; TTL deletes expired dedupe rows only.
 - **Secrets Manager**: per secret per month.
 - **SSM Parameter Store**: standard parameters are free tier friendly.
 - **No NAT/VPC** in the default Terraform stack.

@@ -211,8 +211,8 @@ export async function handler(
   const cache = getSubscriptionCache();
   if (cache && config.subscriptions?.registrants?.length) {
     try {
-      const active = await cache.loadActive();
-      extraRules = registeredRecordsToRules(active, repoName);
+      const all = await cache.loadAll();
+      extraRules = registeredRecordsToRules(all, repoName);
     } catch (err) {
       console.error(err);
       return response(500, "subscription load error");
@@ -220,11 +220,20 @@ export async function handler(
   }
 
   try {
+    const subscriptionStore = getSubscriptionStore();
     const result = await processWorkflowRun(deliveryId, payload, {
       config,
       github,
       resolveSecret: (id) => secrets.getSecretString(id),
       extraRules,
+      registeredForwardHealth:
+        subscriptionStore && cache && config.subscriptions
+          ? {
+              store: subscriptionStore,
+              subscriptions: config.subscriptions,
+              invalidateCache: () => cache.invalidate(),
+            }
+          : undefined,
     });
     console.log(
       JSON.stringify({

@@ -21,7 +21,6 @@ import {
   normalizeSubscriptionBody,
   normalizedFromRecord,
   parseSubscriptionPatch,
-  resolveSubscriptionTtlSeconds,
   validateSubscriptionRegistration,
 } from "./validation.js";
 
@@ -179,7 +178,7 @@ export async function handleSubscriptionRequest(
   }
 }
 
-async function loadActiveSubscription(
+async function loadManagedSubscription(
   label: string,
   registrant: SubscriptionRegistrant,
   store: SubscriptionStore,
@@ -188,7 +187,7 @@ async function loadActiveSubscription(
     return "forbidden";
   }
   const item = await store.get(label);
-  if (!item || item.expiresAt <= Math.floor(Date.now() / 1000)) {
+  if (!item) {
     return "not_found";
   }
   return item;
@@ -199,7 +198,7 @@ async function handleList(
   registrant: SubscriptionRegistrant,
   deps: SubscriptionRouteDeps,
 ): Promise<APIGatewayProxyResultV2> {
-  const items = await deps.store.listActive();
+  const items = await deps.store.listAll();
   const visible = items.filter(
     (item) =>
       registrantMayManageLabel(registrant, item.label) &&
@@ -216,7 +215,7 @@ async function handleGet(
   registrant: SubscriptionRegistrant,
   deps: SubscriptionRouteDeps,
 ): Promise<APIGatewayProxyResultV2> {
-  const item = await loadActiveSubscription(label, registrant, deps.store);
+  const item = await loadManagedSubscription(label, registrant, deps.store);
   if (item === "forbidden") {
     return forbidden();
   }
@@ -259,10 +258,6 @@ async function handlePut(
     return forbidden();
   }
 
-  const ttlSeconds = resolveSubscriptionTtlSeconds(
-    body.expiresInSeconds,
-    subscriptions,
-  );
   const now = Math.floor(Date.now() / 1000);
   const existing = await deps.store.get(label);
   const record = buildSubscriptionRecord({
@@ -274,11 +269,9 @@ async function handlePut(
     action: normalized.action,
     match: normalized.match,
     repos: normalized.repos,
-    expiresAt: now + ttlSeconds,
     registrantId: registrant.id,
     registeredAt: now,
-    existing:
-      existing && existing.expiresAt > now ? existing : undefined,
+    existing: existing ?? undefined,
   });
 
   await deps.store.put(record);
@@ -293,7 +286,7 @@ async function handlePatch(
   registrant: SubscriptionRegistrant,
   deps: SubscriptionRouteDeps,
 ): Promise<APIGatewayProxyResultV2> {
-  const existing = await loadActiveSubscription(label, registrant, deps.store);
+  const existing = await loadManagedSubscription(label, registrant, deps.store);
   if (existing === "forbidden") {
     return forbidden();
   }
@@ -320,8 +313,7 @@ async function handlePatch(
   }
 
   const subscriptions = deps.config.subscriptions!;
-  const now = Math.floor(Date.now() / 1000);
-  const merged = mergeSubscriptionPatch(existing, patch, subscriptions, now);
+  const merged = mergeSubscriptionPatch(existing, patch);
   const normalized = normalizedFromRecord(merged);
   if (!validateSubscriptionRegistration(deps.config, normalized, subscriptions)) {
     return forbidden();
@@ -357,7 +349,17 @@ function publicSubscriptionView(record: RegisteredSubscriptionRecord) {
     action: record.action,
     match: record.match,
     repos: record.repos,
-    expiresAt: record.expiresAt,
+    status: record.status,
+    consecutiveFailures: record.consecutiveFailures,
+    firstFailureAt: record.firstFailureAt,
+    lastFailureAt: record.lastFailureAt,
+    lastSuccessAt: record.lastSuccessAt,
+    streakWorstCategory: record.streakWorstCategory,
+    retryAfterUntil: record.retryAfterUntil,
+    lastStatus: record.lastStatus,
+    lastCategory: record.lastCategory,
+    lastActionTaken: record.lastActionTaken,
+    disabledReason: record.disabledReason,
     registrantId: record.registrantId,
     registeredAt: record.registeredAt,
     lastReplacedAt: record.lastReplacedAt,

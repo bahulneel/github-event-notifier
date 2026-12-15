@@ -1,6 +1,4 @@
-import {
-  DynamoDBClient,
-} from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
   DynamoDBDocumentClient,
@@ -9,6 +7,7 @@ import {
   ScanCommand,
 } from "@aws-sdk/lib-dynamodb";
 import type { RegisteredSubscriptionRecord, RuleMatchConfig } from "../types.js";
+import { freshHealthState } from "./health.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 
@@ -16,7 +15,8 @@ export type SubscriptionStore = {
   put(record: RegisteredSubscriptionRecord): Promise<void>;
   get(label: string): Promise<RegisteredSubscriptionRecord | undefined>;
   delete(label: string): Promise<void>;
-  listActive(nowEpochSeconds?: number): Promise<RegisteredSubscriptionRecord[]>;
+  /** All subscriptions (active and disabled) for cache reload. */
+  listAll(): Promise<RegisteredSubscriptionRecord[]>;
 };
 
 export function createDynamoSubscriptionStore(
@@ -48,12 +48,10 @@ export function createDynamoSubscriptionStore(
         }),
       );
     },
-    async listActive(nowEpochSeconds = Math.floor(Date.now() / 1000)) {
+    async listAll() {
       const out = await ddb.send(
         new ScanCommand({
           TableName: tableName,
-          FilterExpression: "expiresAt > :now",
-          ExpressionAttributeValues: { ":now": nowEpochSeconds },
         }),
       );
       return (out.Items ?? []) as RegisteredSubscriptionRecord[];
@@ -75,8 +73,8 @@ export function createMemorySubscriptionStore(): SubscriptionStore & {
     async delete(label) {
       records.delete(label);
     },
-    async listActive(nowEpochSeconds = Math.floor(Date.now() / 1000)) {
-      return [...records.values()].filter((r) => r.expiresAt > nowEpochSeconds);
+    async listAll() {
+      return [...records.values()];
     },
     dump() {
       return [...records.values()];
@@ -101,7 +99,6 @@ export function buildSubscriptionRecord(params: {
   action: string;
   match?: RuleMatchConfig;
   repos?: string[];
-  expiresAt: number;
   registrantId: string;
   registeredAt: number;
   existing?: RegisteredSubscriptionRecord;
@@ -115,9 +112,9 @@ export function buildSubscriptionRecord(params: {
     action: params.action,
     match: params.match ?? {},
     repos: params.repos,
-    expiresAt: params.expiresAt,
     registrantId: params.registrantId,
     registeredAt: params.registeredAt,
+    ...freshHealthState(),
   };
   if (params.existing) {
     record.lastReplacedAt = params.registeredAt;

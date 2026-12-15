@@ -3,15 +3,12 @@ import { parseConfigYaml } from "../../src/config.js";
 import {
   isValidSubscriptionLabel,
   normalizeSubscriptionBody,
-  resolveSubscriptionTtlSeconds,
   validateForwardUrl,
   validateRepoPatterns,
 } from "../../src/subscriptions/validation.js";
 import type { SubscriptionsConfig } from "../../src/types.js";
 
 const subs: SubscriptionsConfig = {
-  defaultTtlSeconds: 100,
-  maxTtlSeconds: 200,
   forwardHostAllowlist: ["allowed.example"],
   registrants: [],
 };
@@ -27,11 +24,6 @@ describe("subscription validation", () => {
     expect(validateForwardUrl("http://allowed.example/h", subs)).toBe(false);
     expect(validateForwardUrl("https://allowed.example/h", subs)).toBe(true);
     expect(validateForwardUrl("https://other.example/h", subs)).toBe(false);
-  });
-
-  it("caps TTL", () => {
-    expect(resolveSubscriptionTtlSeconds(undefined, subs)).toBe(100);
-    expect(resolveSubscriptionTtlSeconds(500, subs)).toBe(200);
   });
 
   it("rejects repo patterns outside global allowlist", () => {
