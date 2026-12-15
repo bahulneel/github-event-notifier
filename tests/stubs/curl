@@ -1,0 +1,3 @@
+#!/bin/sh
+echo '{"ok":true,"stub":true}'
+exit 0

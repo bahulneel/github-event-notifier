@@ -1,0 +1,22 @@
+#!/bin/sh
+# Test stub — logs invocations, never calls AWS.
+LOG="${CLI_STUB_LOG:-/tmp/cli-stub-aws.log}"
+echo "aws $*" >>"$LOG"
+case "$1" in
+  --profile) shift 2 ;;
+esac
+case "$1" in
+  sts)
+    echo '{"Account":"123456789012","Arn":"arn:aws:sts::123456789012:user/test"}'
+    ;;
+  secretsmanager)
+    case "$2" in
+      describe-secret) exit 254 ;;
+      create-secret|delete-secret) exit 0 ;;
+      get-secret-value) echo "stub-secret" ;;
+    esac
+    ;;
+  ssm) exit 0 ;;
+  s3api) exit 0 ;;
+esac
+exit 0
