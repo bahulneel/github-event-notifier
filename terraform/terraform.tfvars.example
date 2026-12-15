@@ -1,0 +1,11 @@
+aws_region                = "eu-west-2"
+config_ssm_parameter_name   = "/github-event-notifier/config"
+project_name              = "github-event-notifier"
+log_retention_days        = 14
+dedupe_ttl_seconds        = 604800
+
+# Optional GitHub webhook management (off by default)
+# manage_github_webhooks      = true
+# github_token               = set via TF_VAR_github_token or environment (sensitive)
+# github_webhook_repositories = ["your-org/example-repo"]
+# github_webhook_secret_sm_name = "github-event-notifier/webhook/your-org"

@@ -1,7 +1,9 @@
 node_modules/
 dist/
-.aws-sam/
-samconfig.toml
+terraform/backend.hcl
+terraform/build/
+terraform/.terraform/
+terraform/*.tfstate*
 *.log
 .env
 .DS_Store

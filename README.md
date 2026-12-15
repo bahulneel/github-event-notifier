@@ -73,7 +73,7 @@ Uses the GitHub API: [`POST .../actions/runs/{run_id}/rerun-failed-jobs`](https:
 
 ## Configuration
 
-- **Source of truth**: YAML in **SSM Parameter Store** (name passed to the stack as `ConfigSsmParameterName`). See [`config.example.yaml`](config.example.yaml) for placeholders and the two starter rules.
+- **Source of truth**: YAML in **SSM Parameter Store** (name passed as `config_ssm_parameter_name`). See [`config.example.yaml`](config.example.yaml) for placeholders and the two starter rules.
 - **Secrets never belong in git**. Config references Secrets Manager **names** only:
   - Webhook HMAC secrets (`webhookSecrets`)
   - Outbound forward signing secret (`forward.secretId`)
@@ -104,17 +104,49 @@ Store a token in Secrets Manager and point `github.tokenSecretId` at it. Grant *
 
 Document your chosen approach in your internal runbooks; this repo intentionally stays account-agnostic.
 
-## Provision (AWS SAM)
+## Provision (Terraform)
 
-Requirements on your laptop: [AWS CLI](https://aws.amazon.com/cli/), [SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html), Node 22 (for local tests only).
+Requirements on your laptop: [AWS CLI](https://aws.amazon.com/cli/), [Terraform](https://developer.hashicorp.com/terraform/install) **≥ 1.6**, Node **22** and [pnpm](https://pnpm.io/) (to build the Lambda bundle). Use whatever AWS credentials your shell already uses (for example a named profile via `AWS_PROFILE`); this repo does not reference a specific account or profile.
 
-This agent does **not** provision AWS for you. From a clone of this repo:
+Nothing in this repository provisions AWS for you automatically. Typical order:
 
-1. **Create secrets** in Secrets Manager (example names match `config.example.yaml`):
+### One-time state bucket bootstrap (your account)
+
+Create a private S3 bucket for Terraform state (names are placeholders):
+
+```bash
+export AWS_REGION=eu-west-2
+export TF_STATE_BUCKET=your-terraform-state-bucket-name
+
+aws s3api create-bucket \
+  --bucket "$TF_STATE_BUCKET" \
+  --region "$AWS_REGION" \
+  --create-bucket-configuration LocationConstraint="$AWS_REGION"
+
+aws s3api put-bucket-versioning \
+  --bucket "$TF_STATE_BUCKET" \
+  --versioning-configuration Status=Enabled
+
+aws s3api put-bucket-encryption \
+  --bucket "$TF_STATE_BUCKET" \
+  --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+aws s3api put-public-access-block \
+  --bucket "$TF_STATE_BUCKET" \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+Copy [`terraform/backend.hcl.example`](terraform/backend.hcl.example) to `terraform/backend.hcl` (gitignored), set `bucket`, `key`, and `region`. Native S3 locking uses `use_lockfile = true` (Terraform **≥ 1.10** recommended).
+
+### Application secrets and config
+
+1. **Secrets Manager** — example names match `config.example.yaml`:
    - Webhook signing secret(s) shared with GitHub.
-   - GitHub API token.
+   - GitHub API token for the Lambda.
    - Optional forward signing secret for MergeOps.
-2. **Upload config** to SSM (String or SecureString), for example:
+2. **SSM config** — edit `config.example.yaml` locally, then upload:
    ```bash
    aws ssm put-parameter \
      --name "/github-event-notifier/config" \
@@ -122,25 +154,45 @@ This agent does **not** provision AWS for you. From a clone of this repo:
      --value file://config.example.yaml \
      --overwrite
    ```
-   Edit the file locally first so allowlist, URLs, and secret **names** are correct.
-3. **Copy** [`samconfig.toml.example`](samconfig.toml.example) to `samconfig.toml` and set `region`, `stack_name`, and `ConfigSsmParameterName`.
-4. **Build and provision**:
-   ```bash
-   sam build
-   sam deploy
-   ```
-5. Note the stack output **`WebhookFunctionUrl`**.
 
-Stack parameters (all generic):
+### Build, then Terraform apply
 
-| Parameter | Purpose |
-|-----------|---------|
-| `ProjectName` | Prefix for Lambda, table, and IAM names |
-| `ConfigSsmParameterName` | SSM parameter holding YAML |
-| `LogRetentionDays` | CloudWatch retention |
-| `DedupeTtlSeconds` | Default dedupe TTL if omitted in config |
+The Lambda is bundled with **esbuild** into `dist/handler.mjs` (ESM, `handler.handler`). **Build before every plan/apply** when application code changes:
 
-IAM is least-privilege for logs, dedupe `PutItem`, one SSM parameter, and `secretsmanager:GetSecretValue` under `github-event-notifier/*`. DynamoDB is on-demand (no idle cost aside from storage). Lambda charges apply per invocation.
+```bash
+pnpm install
+pnpm run bundle
+cp terraform/terraform.tfvars.example terraform/terraform.tfvars
+# edit terraform/terraform.tfvars (region, config_ssm_parameter_name, …)
+
+cd terraform
+terraform init -backend-config=backend.hcl
+terraform plan
+terraform apply
+```
+
+Note the output **`webhook_function_url`**. To use a zip you built elsewhere, set `lambda_zip_path` instead of relying on `archive_file`.
+
+| Variable | Purpose |
+|----------|---------|
+| `project_name` | Prefix for Lambda, table, IAM, logs |
+| `aws_region` | Region for all resources |
+| `config_ssm_parameter_name` | SSM parameter holding YAML |
+| `log_retention_days` | CloudWatch retention |
+| `dedupe_ttl_seconds` | Default dedupe TTL if omitted in config |
+| `secrets_manager_name_prefix` | IAM scope for `GetSecretValue` (default `github-event-notifier/`) |
+
+IAM is least-privilege: logs on the function log group, `dynamodb:PutItem` on the dedupe table, `ssm:GetParameter` on one parameter, `secretsmanager:GetSecretValue` under the configured prefix. DynamoDB is on-demand. Lambda charges apply per invocation.
+
+### Optional: Terraform-managed GitHub webhooks
+
+Disabled by default. Set `manage_github_webhooks = true` and provide:
+
+- `github_webhook_repositories` — list of `owner/repo` strings (any orgs your token can administer).
+- Webhook secret via **`github_webhook_secret`** (`TF_VAR_…`, sensitive) **or** `github_webhook_secret_sm_name` (Secrets Manager; Lambda IAM already allows the prefix).
+- **`github_token`** — PAT or GitHub App token with permission to manage webhooks on those repositories (classic: `admin:repo_hook` or `repo`; fine-grained: Administration → Webhooks read/write per repo).
+
+Terraform registers **Workflow runs** only, `application/json`, active, pointing at the Lambda function URL. You can still add webhooks manually (see below) and leave this off.
 
 ### Lighter dedupe alternatives
 
@@ -151,7 +203,7 @@ DynamoDB + TTL is the default (durable across invocations, cents per month at lo
 In each GitHub repository (repeat per repo or use org webhooks with matching secrets):
 
 1. **Settings → Webhooks → Add webhook**
-2. **Payload URL**: the `WebhookFunctionUrl` output
+2. **Payload URL**: the `webhook_function_url` Terraform output
 3. **Content type**: `application/json`
 4. **Secret**: same value as in Secrets Manager for that repo or org
 5. **Events**: **Workflow runs** only (other events are ignored with `202`)
@@ -161,7 +213,7 @@ In each GitHub repository (repeat per repo or use org webhooks with matching sec
 1. Create a new secret value in Secrets Manager (new version or new secret id).
 2. Update GitHub webhook secret and/or forward target verification if applicable.
 3. Update config `secretId` references if names change.
-4. No redeploy needed for secret **value** rotation when the secret id stays the same.
+4. No Lambda rebuild needed for secret **value** rotation when the secret id stays the same (re-apply only if IAM or env changes).
 
 ## Local development
 
@@ -170,6 +222,7 @@ pnpm install
 pnpm test
 pnpm run lint
 pnpm run build
+pnpm run bundle
 ```
 
 ## Cost notes
@@ -178,7 +231,7 @@ pnpm run build
 - **DynamoDB**: on-demand writes per unique delivery; TTL deletes old items.
 - **Secrets Manager**: per secret per month.
 - **SSM Parameter Store**: standard parameters are free tier friendly.
-- **No NAT/VPC** in the default template.
+- **No NAT/VPC** in the default Terraform stack.
 
 ## License
 
