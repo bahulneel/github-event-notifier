@@ -282,7 +282,6 @@ curl -sS -X PUT "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
 ```
 
 `repoPatterns` (alias `repos`) accepts one or more globs (`owner/repo`, `owner/*`, `owner/prefix-*`). Patterns are validated on register/update: non-empty, max length, must fit the global allowlist; `*/*` is rejected unless the allowlist is not overly broad.
-```
 
 **List** (only labels matching the registrant’s allowed prefixes):
 
