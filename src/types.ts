@@ -135,6 +135,15 @@ export type RegisteredSubscriptionBody = {
   expiresInSeconds?: number;
 };
 
+export type RegisteredSubscriptionPatch = {
+  forward?: Partial<ForwardOutcomeConfig>;
+  event?: string;
+  action?: string;
+  match?: RuleMatchConfig;
+  repos?: string[];
+  expiresInSeconds?: number;
+};
+
 export type RegisteredSubscriptionRecord = {
   label: string;
   forwardUrl: string;

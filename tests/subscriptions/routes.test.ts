@@ -56,7 +56,14 @@ function event(
   method: string,
   path: string,
   body?: unknown,
+  options?: { omitBody?: boolean },
 ): APIGatewayProxyEventV2 {
+  const bodyValue =
+    options?.omitBody === true
+      ? undefined
+      : body === undefined
+        ? undefined
+        : JSON.stringify(body);
   return {
     version: "2.0",
     routeKey: "$default",
@@ -84,7 +91,7 @@ function event(
       timeEpoch: 0,
     },
     isBase64Encoded: false,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: bodyValue,
   };
 }
 
@@ -94,9 +101,12 @@ describe("subscription routes", () => {
     expect(matchSubscriptionRoute("PUT", "/subscriptions/ci-agent-x")?.kind).toBe(
       "put",
     );
+    expect(matchSubscriptionRoute("PATCH", "/subscriptions/ci-agent-x")?.kind).toBe(
+      "patch",
+    );
     expect(
-      matchSubscriptionRoute("POST", "/subscriptions/ci-agent-x/renew")?.kind,
-    ).toBe("renew");
+      matchSubscriptionRoute("POST", "/subscriptions/ci-agent-x/renew"),
+    ).toBeNull();
   });
 
   it("registers and replaces by label with takeover metadata", async () => {
@@ -174,7 +184,7 @@ describe("subscription routes", () => {
     expect(statusCode(rerunAttempt)).toBe(400);
   });
 
-  it("renews expiry", async () => {
+  it("PATCH renews with default TTL and keeps registrant", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2020-01-01T00:00:00Z"));
     const store = createMemorySubscriptionStore();
@@ -185,7 +195,7 @@ describe("subscription routes", () => {
       cache,
       resolveSecret: createMapSecretResolver({}).getSecretString,
     };
-    await handleSubscriptionRequest(
+    const putRes = await handleSubscriptionRequest(
       event("PUT", "/subscriptions/ci-agent-renew", {
         forward: { url: "https://agent-hook.example/a" },
         event: "workflow_run",
@@ -194,15 +204,63 @@ describe("subscription routes", () => {
       { kind: "put", label: "ci-agent-renew" },
       deps,
     );
+    const putBody = JSON.parse(resultBody(putRes));
     vi.advanceTimersByTime(1000);
     const renewed = await handleSubscriptionRequest(
-      event("POST", "/subscriptions/ci-agent-renew/renew", {}),
-      { kind: "renew", label: "ci-agent-renew" },
+      event("PATCH", "/subscriptions/ci-agent-renew", {}),
+      { kind: "patch", label: "ci-agent-renew" },
       deps,
     );
     expect(statusCode(renewed)).toBe(200);
     const body = JSON.parse(resultBody(renewed));
     expect(body.expiresAt).toBeGreaterThan(1577836800);
+    expect(body.registrantId).toBe(putBody.registrantId);
+    expect(body.registeredAt).toBe(putBody.registeredAt);
     vi.useRealTimers();
+  });
+
+  it("PATCH partial forward update and 404 when missing", async () => {
+    const store = createMemorySubscriptionStore();
+    const cache = createSubscriptionCache(store);
+    const deps = {
+      config: baseConfig(),
+      store,
+      cache,
+      resolveSecret: createMapSecretResolver({}).getSecretString,
+    };
+    await handleSubscriptionRequest(
+      event("PUT", "/subscriptions/ci-agent-patch", {
+        forward: {
+          url: "https://agent-hook.example/original",
+          secretId: "secret-a",
+        },
+        event: "workflow_run",
+        action: "completed",
+        match: { conclusion: "failure" },
+      }),
+      { kind: "put", label: "ci-agent-patch" },
+      deps,
+    );
+    const patched = await handleSubscriptionRequest(
+      event("PATCH", "/subscriptions/ci-agent-patch", {
+        forward: { url: "https://agent-hook.example/updated" },
+        match: { workflowNamePattern: "CI" },
+      }),
+      { kind: "patch", label: "ci-agent-patch" },
+      deps,
+    );
+    expect(statusCode(patched)).toBe(200);
+    const body = JSON.parse(resultBody(patched));
+    expect(body.forward.url).toContain("updated");
+    expect(body.forward.secretId).toBe("secret-a");
+    expect(body.match.workflowNamePattern).toBe("CI");
+    expect(body.match.conclusion).toBe("failure");
+
+    const missing = await handleSubscriptionRequest(
+      event("PATCH", "/subscriptions/ci-agent-missing", {}),
+      { kind: "patch", label: "ci-agent-missing" },
+      deps,
+    );
+    expect(statusCode(missing)).toBe(404);
   });
 });

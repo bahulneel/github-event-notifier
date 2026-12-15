@@ -101,7 +101,7 @@ When `subscriptions` is present in YAML, registrants may call the REST API on th
 | Field | Meaning |
 |--------|---------|
 | `subscriptions.defaultTtlSeconds` | Default `expiresAt` for new or renewed subscriptions (e.g. `604800`) |
-| `subscriptions.maxTtlSeconds` | Upper bound for `expiresInSeconds` on register/renew |
+| `subscriptions.maxTtlSeconds` | Upper bound for `expiresInSeconds` on register/PATCH |
 | `subscriptions.forwardHostAllowlist` | Optional HTTPS host allowlist for agent forward URLs |
 | `subscriptions.registrants[].id` | Stable id stored on each subscription |
 | `subscriptions.registrants[].keySecretId` | Secrets Manager secret holding the registrant API key (preferred) |
@@ -237,11 +237,11 @@ All routes use the **function URL** base. Authenticate with `Authorization: Bear
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `PUT` | `/subscriptions/{label}` | Create or replace a forward subscription for `label` |
+| `PUT` | `/subscriptions/{label}` | Create or replace a forward subscription for `label` (takeover) |
+| `PATCH` | `/subscriptions/{label}` | Partial update on an existing active subscription |
 | `GET` | `/subscriptions` | List active subscriptions visible to the registrant (`?prefix=` optional) |
 | `GET` | `/subscriptions/{label}` | Get one subscription |
 | `DELETE` | `/subscriptions/{label}` | Delete a subscription |
-| `POST` | `/subscriptions/{label}/renew` | Extend `expiresAt` (optional JSON `expiresInSeconds`) |
 
 **Register or replace** (successor agent takes over the label):
 
@@ -270,13 +270,22 @@ curl -sS "https://YOUR_FUNCTION_URL/subscriptions?prefix=mergeops-" \
   -H "X-Api-Key: YOUR_REGISTRANT_API_KEY"
 ```
 
-**Renew**:
+**Partial update or renew** (`PATCH` requires an existing, unexpired label; keeps the current `registrantId` unless you `PUT` to take over). Send only the fields to change. An **empty body** (or `{}`) extends `expiresAt` by `defaultTtlSeconds`; you can also set `expiresInSeconds` explicitly:
 
 ```bash
-curl -sS -X POST "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures/renew" \
+curl -sS -X PATCH "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
   -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"expiresInSeconds": 604800}'
+  -d '{"forward":{"url":"https://your-agent-host.example/hooks/ci-failures-v2"},"expiresInSeconds":604800}'
+```
+
+Renew with default TTL only:
+
+```bash
+curl -sS -X PATCH "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{}'
 ```
 
 **Delete**:

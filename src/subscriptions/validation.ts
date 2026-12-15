@@ -3,9 +3,15 @@ import type {
   AppConfig,
   ForwardOutcomeConfig,
   RegisteredSubscriptionBody,
+  RegisteredSubscriptionPatch,
+  RegisteredSubscriptionRecord,
   RuleMatchConfig,
   SubscriptionsConfig,
 } from "../types.js";
+
+export type NormalizedSubscription = NonNullable<
+  ReturnType<typeof normalizeSubscriptionBody>
+>;
 
 const LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,126}[a-z0-9]$/;
 
@@ -144,7 +150,7 @@ export function subscriptionAppliesToRepo(
 
 export function validateSubscriptionRegistration(
   config: AppConfig,
-  normalized: NonNullable<ReturnType<typeof normalizeSubscriptionBody>>,
+  normalized: NormalizedSubscription,
   subscriptions: SubscriptionsConfig,
 ): boolean {
   if (!validateForwardUrl(normalized.forward.url, subscriptions)) {
@@ -153,5 +159,141 @@ export function validateSubscriptionRegistration(
   if (!validateRepoPatterns(normalized.repos, config.allowlist)) {
     return false;
   }
+  if (normalized.event !== "workflow_run") {
+    return false;
+  }
   return true;
+}
+
+export function normalizedFromRecord(
+  record: RegisteredSubscriptionRecord,
+): NormalizedSubscription {
+  return {
+    forward: {
+      url: record.forwardUrl,
+      secretId: record.forwardSecretId,
+      signatureHeader: record.forwardSignatureHeader,
+    },
+    event: record.event,
+    action: record.action,
+    match: record.match ?? {},
+    repos: record.repos,
+  };
+}
+
+export function isRenewOnlyPatch(patch: RegisteredSubscriptionPatch): boolean {
+  return Object.keys(patch).length === 0;
+}
+
+export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatch | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const body = raw as Record<string, unknown>;
+  const patch: RegisteredSubscriptionPatch = {};
+
+  if ("expiresInSeconds" in body) {
+    if (typeof body.expiresInSeconds !== "number") {
+      return null;
+    }
+    patch.expiresInSeconds = body.expiresInSeconds;
+  }
+  if ("event" in body) {
+    if (typeof body.event !== "string") {
+      return null;
+    }
+    patch.event = body.event;
+  }
+  if ("action" in body) {
+    if (typeof body.action !== "string") {
+      return null;
+    }
+    patch.action = body.action;
+  }
+  if ("match" in body) {
+    if (body.match === null || typeof body.match !== "object" || Array.isArray(body.match)) {
+      return null;
+    }
+    patch.match = body.match as RuleMatchConfig;
+  }
+  if ("repos" in body) {
+    if (!Array.isArray(body.repos) || body.repos.some((r) => typeof r !== "string")) {
+      return null;
+    }
+    patch.repos = body.repos as string[];
+  }
+  if ("forward" in body) {
+    if (body.forward === null || typeof body.forward !== "object" || Array.isArray(body.forward)) {
+      return null;
+    }
+    const f = body.forward as Record<string, unknown>;
+    const forward: Partial<ForwardOutcomeConfig> = {};
+    if ("url" in f) {
+      if (typeof f.url !== "string") {
+        return null;
+      }
+      forward.url = f.url;
+    }
+    if ("secretId" in f) {
+      if (f.secretId !== undefined && typeof f.secretId !== "string") {
+        return null;
+      }
+      forward.secretId = f.secretId as string | undefined;
+    }
+    if ("signatureHeader" in f) {
+      if (f.signatureHeader !== undefined && typeof f.signatureHeader !== "string") {
+        return null;
+      }
+      forward.signatureHeader = f.signatureHeader as string | undefined;
+    }
+    patch.forward = forward;
+  }
+
+  return patch;
+}
+
+export function mergeSubscriptionPatch(
+  existing: RegisteredSubscriptionRecord,
+  patch: RegisteredSubscriptionPatch,
+  subscriptions: SubscriptionsConfig,
+  now: number,
+): RegisteredSubscriptionRecord {
+  let expiresAt = existing.expiresAt;
+  if (isRenewOnlyPatch(patch)) {
+    expiresAt = now + resolveSubscriptionTtlSeconds(undefined, subscriptions);
+  } else if (patch.expiresInSeconds !== undefined) {
+    expiresAt =
+      now + resolveSubscriptionTtlSeconds(patch.expiresInSeconds, subscriptions);
+  }
+
+  const forwardPatch = patch.forward;
+  const forwardUrl = forwardPatch?.url ?? existing.forwardUrl;
+  const forwardSecretId =
+    forwardPatch && "secretId" in forwardPatch
+      ? forwardPatch.secretId
+      : existing.forwardSecretId;
+  const forwardSignatureHeader =
+    forwardPatch && "signatureHeader" in forwardPatch
+      ? forwardPatch.signatureHeader
+      : existing.forwardSignatureHeader;
+
+  const eventName = patch.event ?? existing.event;
+  const actionName = patch.action ?? existing.action;
+  const match =
+    patch.match !== undefined
+      ? { ...(existing.match ?? {}), ...patch.match }
+      : (existing.match ?? {});
+  const repos = patch.repos !== undefined ? patch.repos : existing.repos;
+
+  return {
+    ...existing,
+    forwardUrl,
+    forwardSecretId,
+    forwardSignatureHeader,
+    event: eventName,
+    action: actionName,
+    match,
+    repos,
+    expiresAt,
+  };
 }

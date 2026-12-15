@@ -17,7 +17,10 @@ import {
 } from "./store.js";
 import {
   isValidSubscriptionLabel,
+  mergeSubscriptionPatch,
   normalizeSubscriptionBody,
+  normalizedFromRecord,
+  parseSubscriptionPatch,
   resolveSubscriptionTtlSeconds,
   validateSubscriptionRegistration,
 } from "./validation.js";
@@ -48,12 +51,20 @@ function forbidden(): APIGatewayProxyResultV2 {
   return jsonResponse(403, { error: "forbidden" });
 }
 
-function parseJsonBody(event: APIGatewayProxyEventV2): unknown | null {
+function notFound(): APIGatewayProxyResultV2 {
+  return jsonResponse(404, { error: "not found" });
+}
+
+function readRawBody(event: APIGatewayProxyEventV2): string {
   const raw = event.body ?? "";
-  const text = event.isBase64Encoded
+  return event.isBase64Encoded
     ? Buffer.from(raw, "base64").toString("utf8")
     : raw;
-  if (!text) {
+}
+
+function parseJsonBody(event: APIGatewayProxyEventV2): unknown | null {
+  const text = readRawBody(event);
+  if (!text.trim()) {
     return null;
   }
   try {
@@ -63,12 +74,25 @@ function parseJsonBody(event: APIGatewayProxyEventV2): unknown | null {
   }
 }
 
+function bodyHasNonForwardOutcomes(body: object): boolean {
+  if (!("outcomes" in body) || !Array.isArray(body.outcomes)) {
+    return false;
+  }
+  return body.outcomes.some(
+    (o) =>
+      typeof o === "object" &&
+      o !== null &&
+      "action" in o &&
+      !("forward" in o),
+  );
+}
+
 type RouteMatch =
   | { kind: "list"; prefix?: string }
   | { kind: "get"; label: string }
   | { kind: "put"; label: string }
-  | { kind: "delete"; label: string }
-  | { kind: "renew"; label: string };
+  | { kind: "patch"; label: string }
+  | { kind: "delete"; label: string };
 
 export function matchSubscriptionRoute(
   method: string,
@@ -97,18 +121,13 @@ export function matchSubscriptionRoute(
         return { kind: "get", label };
       case "PUT":
         return { kind: "put", label };
+      case "PATCH":
+        return { kind: "patch", label };
       case "DELETE":
         return { kind: "delete", label };
       default:
         return null;
     }
-  }
-  if (segments.length === 2 && segments[1] === "renew" && method === "POST") {
-    const label = segments[0];
-    if (!label) {
-      return null;
-    }
-    return { kind: "renew", label };
   }
   return null;
 }
@@ -149,15 +168,30 @@ export async function handleSubscriptionRequest(
       return handleGet(route.label, auth.registrant, deps);
     case "put":
       return handlePut(event, route.label, auth.registrant, deps);
+    case "patch":
+      return handlePatch(event, route.label, auth.registrant, deps);
     case "delete":
       return handleDelete(route.label, auth.registrant, deps);
-    case "renew":
-      return handleRenew(event, route.label, auth.registrant, deps);
     default: {
       const _exhaustive: never = route;
       return jsonResponse(500, { error: String(_exhaustive) });
     }
   }
+}
+
+async function loadActiveSubscription(
+  label: string,
+  registrant: SubscriptionRegistrant,
+  store: SubscriptionStore,
+): Promise<RegisteredSubscriptionRecord | "forbidden" | "not_found"> {
+  if (!registrantMayManageLabel(registrant, label)) {
+    return "forbidden";
+  }
+  const item = await store.get(label);
+  if (!item || item.expiresAt <= Math.floor(Date.now() / 1000)) {
+    return "not_found";
+  }
+  return item;
 }
 
 async function handleList(
@@ -182,12 +216,12 @@ async function handleGet(
   registrant: SubscriptionRegistrant,
   deps: SubscriptionRouteDeps,
 ): Promise<APIGatewayProxyResultV2> {
-  if (!registrantMayManageLabel(registrant, label)) {
+  const item = await loadActiveSubscription(label, registrant, deps.store);
+  if (item === "forbidden") {
     return forbidden();
   }
-  const item = await deps.store.get(label);
-  if (!item || item.expiresAt <= Math.floor(Date.now() / 1000)) {
-    return jsonResponse(404, { error: "not found" });
+  if (item === "not_found") {
+    return notFound();
   }
   return jsonResponse(200, publicSubscriptionView(item));
 }
@@ -211,17 +245,8 @@ async function handlePut(
   }
 
   const body = parsed as RegisteredSubscriptionBody & { outcomes?: unknown };
-  if (Array.isArray(body.outcomes)) {
-    const hasNonForward = body.outcomes.some(
-      (o) =>
-        typeof o === "object" &&
-        o !== null &&
-        "action" in o &&
-        !("forward" in o),
-    );
-    if (hasNonForward) {
-      return jsonResponse(400, { error: "forward-only subscriptions" });
-    }
+  if (bodyHasNonForwardOutcomes(body)) {
+    return jsonResponse(400, { error: "forward-only subscriptions" });
   }
 
   const normalized = normalizeSubscriptionBody(body);
@@ -262,6 +287,51 @@ async function handlePut(
   return jsonResponse(200, publicSubscriptionView(record));
 }
 
+async function handlePatch(
+  event: APIGatewayProxyEventV2,
+  label: string,
+  registrant: SubscriptionRegistrant,
+  deps: SubscriptionRouteDeps,
+): Promise<APIGatewayProxyResultV2> {
+  const existing = await loadActiveSubscription(label, registrant, deps.store);
+  if (existing === "forbidden") {
+    return forbidden();
+  }
+  if (existing === "not_found") {
+    return notFound();
+  }
+
+  const rawText = readRawBody(event).trim();
+  let patch;
+  if (!rawText) {
+    patch = {};
+  } else {
+    const parsed = parseJsonBody(event);
+    if (parsed === null || typeof parsed !== "object") {
+      return jsonResponse(400, { error: "invalid body" });
+    }
+    if (bodyHasNonForwardOutcomes(parsed)) {
+      return jsonResponse(400, { error: "forward-only subscriptions" });
+    }
+    patch = parseSubscriptionPatch(parsed);
+    if (patch === null) {
+      return jsonResponse(400, { error: "invalid body" });
+    }
+  }
+
+  const subscriptions = deps.config.subscriptions!;
+  const now = Math.floor(Date.now() / 1000);
+  const merged = mergeSubscriptionPatch(existing, patch, subscriptions, now);
+  const normalized = normalizedFromRecord(merged);
+  if (!validateSubscriptionRegistration(deps.config, normalized, subscriptions)) {
+    return forbidden();
+  }
+
+  await deps.store.put(merged);
+  deps.cache.invalidate();
+  return jsonResponse(200, publicSubscriptionView(merged));
+}
+
 async function handleDelete(
   label: string,
   registrant: SubscriptionRegistrant,
@@ -273,41 +343,6 @@ async function handleDelete(
   await deps.store.delete(label);
   deps.cache.invalidate();
   return { statusCode: 204, body: "" };
-}
-
-async function handleRenew(
-  event: APIGatewayProxyEventV2,
-  label: string,
-  registrant: SubscriptionRegistrant,
-  deps: SubscriptionRouteDeps,
-): Promise<APIGatewayProxyResultV2> {
-  if (!registrantMayManageLabel(registrant, label)) {
-    return forbidden();
-  }
-  const item = await deps.store.get(label);
-  if (!item) {
-    return jsonResponse(404, { error: "not found" });
-  }
-
-  const parsed = parseJsonBody(event);
-  const renewBody =
-    parsed && typeof parsed === "object"
-      ? (parsed as { expiresInSeconds?: number })
-      : {};
-
-  const subscriptions = deps.config.subscriptions!;
-  const ttlSeconds = resolveSubscriptionTtlSeconds(
-    renewBody.expiresInSeconds,
-    subscriptions,
-  );
-  const now = Math.floor(Date.now() / 1000);
-  const updated = {
-    ...item,
-    expiresAt: now + ttlSeconds,
-  };
-  await deps.store.put(updated);
-  deps.cache.invalidate();
-  return jsonResponse(200, publicSubscriptionView(updated));
 }
 
 function publicSubscriptionView(record: RegisteredSubscriptionRecord) {
