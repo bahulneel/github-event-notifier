@@ -1,5 +1,9 @@
-import { isRepoAllowlisted } from "../config.js";
 import { freshHealthState } from "./health.js";
+import {
+  normalizeRepoPatternList,
+  subscriptionMatchesRepoPattern,
+  validateSubscriptionRepoPatterns,
+} from "./repo-patterns.js";
 import type {
   AppConfig,
   ForwardOutcomeConfig,
@@ -53,44 +57,6 @@ function hostMatchesPattern(host: string, pattern: string): boolean {
   return host === p;
 }
 
-export function validateRepoPatterns(
-  repos: string[] | undefined,
-  allowlist: string[],
-): boolean {
-  if (!repos || repos.length === 0) {
-    return true;
-  }
-  for (const repoPattern of repos) {
-    if (!patternWithinAllowlist(repoPattern, allowlist)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Every repo matching `pattern` must also match at least one allowlist glob. */
-function patternWithinAllowlist(pattern: string, allowlist: string[]): boolean {
-  const samples = exampleReposForPattern(pattern);
-  return samples.every((sample) => isRepoAllowlisted(sample, allowlist));
-}
-
-function exampleReposForPattern(pattern: string): string[] {
-  if (!pattern.includes("*")) {
-    return [pattern];
-  }
-  const parts = pattern.split("*");
-  if (parts.length === 2 && parts[0] && parts[1] === "") {
-    return [`${parts[0]}sample-repo`];
-  }
-  if (parts.length === 2 && parts[0] === "" && parts[1]) {
-    return [`sample-org/${parts[1]}`];
-  }
-  if (parts.length === 2) {
-    return [`${parts[0]}org/${parts[1]}repo`];
-  }
-  return ["sample-org/sample-repo"];
-}
-
 export function normalizeSubscriptionBody(
   body: RegisteredSubscriptionBody,
 ): {
@@ -110,8 +76,12 @@ export function normalizeSubscriptionBody(
     return null;
   }
   const match = body.match ?? {};
-  if (body.repos !== undefined) {
-    if (!Array.isArray(body.repos) || body.repos.some((r) => typeof r !== "string")) {
+  const repoPatterns = normalizeRepoPatternList(body.repos, body.repoPatterns);
+  if (repoPatterns !== undefined) {
+    if (
+      !Array.isArray(repoPatterns) ||
+      repoPatterns.some((r) => typeof r !== "string")
+    ) {
       return null;
     }
   }
@@ -124,7 +94,7 @@ export function normalizeSubscriptionBody(
     event: body.event,
     action: body.action,
     match,
-    repos: body.repos,
+    repos: repoPatterns,
   };
 }
 
@@ -132,10 +102,7 @@ export function subscriptionAppliesToRepo(
   repos: string[] | undefined,
   fullName: string,
 ): boolean {
-  if (!repos || repos.length === 0) {
-    return true;
-  }
-  return isRepoAllowlisted(fullName, repos);
+  return subscriptionMatchesRepoPattern(repos, fullName);
 }
 
 export function validateSubscriptionRegistration(
@@ -146,7 +113,7 @@ export function validateSubscriptionRegistration(
   if (!validateForwardUrl(normalized.forward.url, subscriptions)) {
     return false;
   }
-  if (!validateRepoPatterns(normalized.repos, config.allowlist)) {
+  if (!validateSubscriptionRepoPatterns(normalized.repos, config.allowlist)) {
     return false;
   }
   if (normalized.event !== "workflow_run") {
@@ -199,11 +166,21 @@ export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatc
     }
     patch.match = body.match as RuleMatchConfig;
   }
-  if ("repos" in body) {
-    if (!Array.isArray(body.repos) || body.repos.some((r) => typeof r !== "string")) {
+  const patchPatterns = normalizeRepoPatternList(
+    "repos" in body ? (body.repos as string[] | undefined) : undefined,
+    "repoPatterns" in body
+      ? (body.repoPatterns as string[] | undefined)
+      : undefined,
+  );
+  if ("repos" in body || "repoPatterns" in body) {
+    if (
+      patchPatterns === undefined ||
+      !Array.isArray(patchPatterns) ||
+      patchPatterns.some((r) => typeof r !== "string")
+    ) {
       return null;
     }
-    patch.repos = body.repos as string[];
+    patch.repos = patchPatterns;
   }
   if ("forward" in body) {
     if (body.forward === null || typeof body.forward !== "object" || Array.isArray(body.forward)) {
@@ -238,6 +215,7 @@ export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatc
     "action",
     "match",
     "repos",
+    "repoPatterns",
   ]);
   if (Object.keys(body).some((k) => !allowedTop.has(k))) {
     return null;

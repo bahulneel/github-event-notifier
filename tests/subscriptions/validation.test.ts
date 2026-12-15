@@ -3,9 +3,10 @@ import { parseConfigYaml } from "../../src/config.js";
 import {
   isValidSubscriptionLabel,
   normalizeSubscriptionBody,
+  subscriptionAppliesToRepo,
   validateForwardUrl,
-  validateRepoPatterns,
 } from "../../src/subscriptions/validation.js";
+import { validateSubscriptionRepoPatterns } from "../../src/subscriptions/repo-patterns.js";
 import type { SubscriptionsConfig } from "../../src/types.js";
 
 const subs: SubscriptionsConfig = {
@@ -28,8 +29,28 @@ describe("subscription validation", () => {
 
   it("rejects repo patterns outside global allowlist", () => {
     const allowlist = ["your-org/*"];
-    expect(validateRepoPatterns(["your-org/repo-a"], allowlist)).toBe(true);
-    expect(validateRepoPatterns(["other-org/*"], allowlist)).toBe(false);
+    expect(
+      validateSubscriptionRepoPatterns(["your-org/repo-a"], allowlist),
+    ).toBe(true);
+    expect(validateSubscriptionRepoPatterns(["other-org/*"], allowlist)).toBe(
+      false,
+    );
+  });
+
+  it("accepts repoPatterns alias on subscribe body", () => {
+    const body = normalizeSubscriptionBody({
+      forward: { url: "https://allowed.example/h" },
+      event: "workflow_run",
+      action: "completed",
+      repoPatterns: ["your-org/*"],
+    });
+    expect(body?.repos).toEqual(["your-org/*"]);
+  });
+
+  it("matches subscription globs case-insensitively", () => {
+    expect(
+      subscriptionAppliesToRepo(["your-org/*"], "Your-Org/Some-Repo"),
+    ).toBe(true);
   });
 
   it("rejects non-forward subscription bodies", () => {

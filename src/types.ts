@@ -150,7 +150,9 @@ export type RegisteredSubscriptionBody = {
   event: string;
   action: string;
   match?: RuleMatchConfig;
+  /** Glob patterns `owner/repo` (case-insensitive). Alias: `repoPatterns`. */
   repos?: string[];
+  repoPatterns?: string[];
 };
 
 export type RegisteredSubscriptionPatch = {
@@ -159,6 +161,7 @@ export type RegisteredSubscriptionPatch = {
   action?: string;
   match?: RuleMatchConfig;
   repos?: string[];
+  repoPatterns?: string[];
 };
 
 export type RegisteredSubscriptionRecord = {

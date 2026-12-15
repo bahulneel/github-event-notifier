@@ -277,8 +277,11 @@ curl -sS -X PUT "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures" \
     "event": "workflow_run",
     "action": "completed",
     "match": { "conclusion": "failure" },
-    "repos": ["your-org/*"]
+    "repoPatterns": ["your-org/*"]
   }'
+```
+
+`repoPatterns` (alias `repos`) accepts one or more globs (`owner/repo`, `owner/*`, `owner/prefix-*`). Patterns are validated on register/update: non-empty, max length, must fit the global allowlist; `*/*` is rejected unless the allowlist is not overly broad.
 ```
 
 **List** (only labels matching the registrant’s allowed prefixes):
@@ -306,7 +309,32 @@ curl -sS -X DELETE "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures
   -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY"
 ```
 
-At delivery time, active (non-expired) subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. The notifier sends **at most one forward per target URL** per GitHub delivery.
+At delivery time, active subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. A delivery must match the global **allowlist** and the subscription’s **repo pattern** (case-insensitive globs on `owner/name`, field `repoPatterns` or `repos`). The notifier sends **at most one forward per target URL** per GitHub delivery.
+
+### Agent prompt (`GET /prompt`)
+
+Unauthenticated instructions for AI agents. Customize with query parameters. Each configurable value in the template is a **declared placeholder**: supplied query values are substituted; omitted values appear as `<name>[^name]` with **footnotes** at the end (`accepted` descriptions). There are no hard-coded defaults in the template (including `baseUrl`).
+
+| Query | Meaning |
+|-------|---------|
+| `baseUrl` | Notifier HTTPS base URL (function URL, no trailing slash) |
+| `label` | Subscription label |
+| `webhookUrl` | Your inbound HTTPS hook URL |
+| `repoPattern` | Repo glob (e.g. `your-org/*`) |
+| `events` | GitHub event filter (e.g. `workflow_run`) |
+| `workflowAction` | GitHub action filter (e.g. `completed`) |
+| `forwardSecretIdRef` | Secrets Manager name for forward signing |
+| `forwardSignatureHeader` | Outbound HMAC header name |
+| `agentName` | Agent display name |
+| `labelPrefix` | Allowed label prefix for your registrant |
+| `format=json` | Return `{ "prompt", "placeholders" }` with per-field `supplied`, `value`, and `accepted` |
+
+Secrets are never included in the prompt body.
+
+```bash
+curl -sS "https://YOUR_FUNCTION_URL/prompt?label=mergeops-ci&repoPattern=your-org/*"
+curl -sS "https://YOUR_FUNCTION_URL/prompt?format=json"
+```
 
 ## Hook up a repository webhook
 

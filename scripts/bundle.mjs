@@ -12,4 +12,7 @@ await esbuild.build({
   outfile: "dist/handler.mjs",
   minify: true,
   logLevel: "info",
+  loader: {
+    ".md": "text",
+  },
 });

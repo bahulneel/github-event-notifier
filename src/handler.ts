@@ -20,6 +20,8 @@ import {
   handleSubscriptionRequest,
   matchSubscriptionRoute,
 } from "./subscriptions/routes.js";
+import { handleAgentPromptRequest } from "./prompt/route.js";
+import { isPromptRequest } from "./prompt/render.js";
 import { createDynamoSubscriptionStore } from "./subscriptions/store.js";
 import type { AppConfig, WorkflowRunEvent } from "./types.js";
 
@@ -89,6 +91,10 @@ export async function handler(
 ): Promise<APIGatewayProxyResultV2> {
   const method = httpMethod(event);
   const path = requestPath(event);
+
+  if (isPromptRequest(method, path)) {
+    return handleAgentPromptRequest(event);
+  }
 
   const subRoute = matchSubscriptionRoute(method, path, event.queryStringParameters);
   if (subRoute) {
