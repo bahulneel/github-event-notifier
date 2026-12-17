@@ -18,6 +18,14 @@ export async function forwardToWebhook(
   outcome: ForwardOutcomeConfig,
   resolveSecret: (secretId: string) => Promise<string>,
 ): Promise<ForwardAttemptResult> {
+  return forwardJsonToWebhook(payload, outcome, resolveSecret);
+}
+
+export async function forwardJsonToWebhook(
+  payload: unknown,
+  outcome: ForwardOutcomeConfig,
+  resolveSecret: (secretId: string) => Promise<string>,
+): Promise<ForwardAttemptResult> {
   const body = JSON.stringify(payload);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",

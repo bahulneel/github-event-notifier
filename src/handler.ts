@@ -23,6 +23,10 @@ import {
 import { handleAgentPromptRequest } from "./prompt/route.js";
 import { isPromptRequest } from "./prompt/render.js";
 import {
+  handleCustomEventIngress,
+  matchCustomEventIngressRoute,
+} from "./events/route.js";
+import {
   handleStatusRequest,
   isStatusRequest,
 } from "./status/route.js";
@@ -109,6 +113,30 @@ export async function handler(
       loadConfig,
       subscriptionCache: getSubscriptionCache(),
       subscriptionsTableConfigured: Boolean(subscriptionStoreTable()),
+    });
+  }
+
+  const customEventRoute = matchCustomEventIngressRoute(method, path);
+  if (customEventRoute) {
+    const tableName = process.env.DEDUPE_TABLE_NAME;
+    if (!tableName) {
+      return response(500, "DEDUPE_TABLE_NAME not set");
+    }
+    let config: AppConfig;
+    try {
+      config = await loadConfig();
+    } catch (err) {
+      console.error(err);
+      return response(500, "configuration error");
+    }
+    const secrets = createSecretsManagerResolver();
+    const dedupe = createDynamoDedupeStore(tableName);
+    return handleCustomEventIngress(event, customEventRoute, {
+      config,
+      resolveSecret: (id) => secrets.getSecretString(id),
+      dedupe,
+      cache: getSubscriptionCache(),
+      subscriptionStore: getSubscriptionStore(),
     });
   }
 

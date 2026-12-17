@@ -98,15 +98,41 @@ export type RuleMatchConfig = {
   failedStepNameExact?: string;
 };
 
+export type CustomEventFilter = Record<string, string | number | boolean>;
+
 export type RuleConfig = {
   name: string;
   event: string;
   action: string;
   match?: RuleMatchConfig;
+  /** Custom ingress producer slug; when set, rule applies to `POST /events/{source}` deliveries. */
+  source?: string;
+  filter?: CustomEventFilter;
+  /** Populated for runtime-registered forward rules only. */
+  subscriptionMeta?: { label: string; registrantId: string };
   outcomes: Array<
     | { forward: ForwardOutcomeConfig }
     | RerunOutcomeConfig
   >;
+};
+
+export type CustomEventDelivery = {
+  source: string;
+  event: string;
+  deliveryId: string;
+  occurredAt: string;
+  payload: Record<string, unknown>;
+};
+
+export type CustomEventForwardPayload = {
+  schemaVersion: 1;
+  kind: "custom_event";
+  source: string;
+  event: string;
+  deliveryId: string;
+  occurredAt: string;
+  subscription: { label: string; registrant: string };
+  payload: Record<string, unknown>;
 };
 
 export type SubscriptionRegistrant = {
@@ -148,11 +174,14 @@ export type SubscriptionsConfig = {
 export type RegisteredSubscriptionBody = {
   forward: ForwardOutcomeConfig;
   event: string;
-  action: string;
+  action?: string;
   match?: RuleMatchConfig;
   /** Glob patterns `owner/repo` (case-insensitive). Alias: `repoPatterns`. */
   repos?: string[];
   repoPatterns?: string[];
+  /** Required when `event` is not `workflow_run`. */
+  source?: string;
+  filter?: CustomEventFilter;
 };
 
 export type RegisteredSubscriptionPatch = {
@@ -162,6 +191,8 @@ export type RegisteredSubscriptionPatch = {
   match?: RuleMatchConfig;
   repos?: string[];
   repoPatterns?: string[];
+  source?: string;
+  filter?: CustomEventFilter;
 };
 
 export type RegisteredSubscriptionRecord = {
@@ -173,6 +204,8 @@ export type RegisteredSubscriptionRecord = {
   action: string;
   match?: RuleMatchConfig;
   repos?: string[];
+  source?: string;
+  filter?: CustomEventFilter;
   status: SubscriptionStatus;
   consecutiveFailures: number;
   streakWorstCategory?: StreakWorstCategory;

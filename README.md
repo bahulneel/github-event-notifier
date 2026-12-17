@@ -2,7 +2,7 @@
 
 Small, **public**, configurable [GitHub](https://docs.github.com/en/webhooks) webhook receiver that runs as **AWS Lambda** behind a **Lambda function URL**. It verifies each delivery, deduplicates on `X-GitHub-Delivery`, matches **config-driven rules**, optionally **reruns failed jobs** for specific failure patterns, and **forwards** a normalized JSON payload to your automation (for example MergeOps).
 
-Workflow runs are the only supported event type today.
+GitHub **workflow runs** and **registrant-authenticated custom events** (`POST /events/{source}`) are supported.
 
 ## How it works
 
@@ -287,7 +287,7 @@ Terraform outputs include `webhook_function_url`, `dedupe_table_name`, `subscrip
 
 **Lambda environment** (set by Terraform): `CONFIG_SSM_PARAMETER`, `DEDUPE_TABLE_NAME`, `DEDUPE_TTL_SECONDS`, `SUBSCRIPTIONS_TABLE_NAME`.
 
-IAM is least-privilege: logs on the function log group; `dynamodb:PutItem` on the dedupe table; `dynamodb:GetItem`, `PutItem`, `DeleteItem`, and `Scan` on the subscriptions table; `ssm:GetParameter` on one parameter; `secretsmanager:GetSecretValue` under the configured prefix (covers webhook, GitHub token, forward signing, and registrant API keys). Lambda charges apply per invocation. Subscription API routes (`/subscriptions/*`) use the same function URL as GitHub webhooks — no extra URL configuration.
+IAM is least-privilege: logs on the function log group; `dynamodb:PutItem` on the dedupe table; `dynamodb:GetItem`, `PutItem`, `DeleteItem`, and `Scan` on the subscriptions table; `ssm:GetParameter` on one parameter; `secretsmanager:GetSecretValue` under the configured prefix (covers webhook, GitHub token, forward signing, and registrant API keys). Lambda charges apply per invocation. Subscription API routes (`/subscriptions/*`) and custom event ingress (`POST /events/{source}`) use the same **Lambda function URL** as GitHub webhooks (no separate API Gateway configuration in this stack).
 
 To use runtime subscriptions, add the `subscriptions` block to your SSM YAML (see `config.example.yaml`) and create registrant API key secrets before agents call the API.
 
@@ -363,7 +363,52 @@ curl -sS -X DELETE "https://YOUR_FUNCTION_URL/subscriptions/mergeops-ci-failures
   -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY"
 ```
 
-At delivery time, active subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. A delivery must match the global **allowlist** and the subscription’s **repo pattern** (case-insensitive globs on `owner/name`, field `repoPatterns` or `repos`). The notifier sends **at most one forward per target URL** per GitHub delivery.
+At delivery time, active subscriptions are loaded (cached ~45s per warm Lambda) and evaluated with the **same matcher** as static rules. For **workflow_run** deliveries, the repo must match the global **allowlist** and the subscription’s **repo pattern** (case-insensitive globs on `owner/name`, field `repoPatterns` or `repos`). The notifier sends **at most one forward per target URL** per delivery (GitHub or custom).
+
+### Custom event ingress (`POST /events/{source}`)
+
+Authenticated producers (for example a `work-graph` Lambda) can emit JSON events on the same function URL. Use the same registrant credentials as the subscriptions API (`Authorization: Bearer <key>` or `X-Api-Key: <key>`).
+
+| Field | Rules |
+|-------|--------|
+| `{source}` path segment | Slug `^[a-z0-9][a-z0-9_-]{0,63}$` |
+| `event` | Required; `^[a-z0-9][a-z0-9._-]{0,127}$` |
+| `deliveryId` | Optional idempotency key (max 128 chars); defaults to a UUID. Deduped in DynamoDB as `custom:{source}:{deliveryId}` |
+| `occurredAt` | Optional ISO-8601 timestamp (defaults to now) |
+| `payload` | Required JSON object (not array/null) |
+
+```bash
+curl -sS -X POST "https://YOUR_FUNCTION_URL/events/work-graph" \
+  -H "Authorization: Bearer YOUR_REGISTRANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "event": "work_graph.changed",
+    "deliveryId": "optional-idempotency-key",
+    "occurredAt": "2026-12-17T20:00:00.000Z",
+    "payload": { "nodes": 12 }
+  }'
+```
+
+Response shape: `{ deliveryId, source, event, matched, forwarded, deduplicated? }` (`200` when rules matched, `202` when none matched).
+
+**Custom-event subscriptions** (via `PUT /subscriptions/{label}`) use `event` (exact name or trailing `.*` prefix wildcard such as `work_graph.*`), required `source` (same slug as the ingress path), optional `filter` map (`Record<string, string | number | boolean>`) checked against top-level `payload` keys. Repo patterns are not used and the global GitHub allowlist is not required for matching. `action` is optional for custom events.
+
+Forwarded custom-event body:
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "custom_event",
+  "source": "work-graph",
+  "event": "work_graph.changed",
+  "deliveryId": "…",
+  "occurredAt": "2026-12-17T20:00:00.000Z",
+  "subscription": { "label": "dm-work-graph", "registrant": "dm" },
+  "payload": { "…": "…" }
+}
+```
+
+Outbound HTTPS forwards keep existing `forwardHostAllowlist` checks and optional `X-Notifier-Signature` HMAC signing.
 
 ### Service status (`GET /`)
 

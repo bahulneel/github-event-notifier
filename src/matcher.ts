@@ -1,11 +1,22 @@
+import { customEventNameMatches } from "./custom-events/patterns.js";
 import { minimatch } from "minimatch";
 import type {
+  CustomEventDelivery,
+  CustomEventFilter,
   FailedJobSummary,
   GitHubJob,
   RuleConfig,
   RuleMatchConfig,
   WorkflowRunEvent,
 } from "./types.js";
+
+export function isWorkflowRunRule(rule: RuleConfig): boolean {
+  return rule.event === "workflow_run" && rule.source === undefined;
+}
+
+export function isCustomEventRule(rule: RuleConfig): boolean {
+  return rule.source !== undefined;
+}
 
 export function ruleMatchesWorkflowRun(
   rule: RuleConfig,
@@ -89,4 +100,39 @@ function workflowHasMatchingFailure(
     return true;
   }
   return false;
+}
+
+export function ruleMatchesCustomEvent(
+  rule: RuleConfig,
+  delivery: CustomEventDelivery,
+): boolean {
+  if (!isCustomEventRule(rule)) {
+    return false;
+  }
+  if (rule.source !== delivery.source) {
+    return false;
+  }
+  if (!customEventNameMatches(rule.event, delivery.event)) {
+    return false;
+  }
+  return payloadMatchesFilter(delivery.payload, rule.filter);
+}
+
+function payloadMatchesFilter(
+  payload: Record<string, unknown>,
+  filter: CustomEventFilter | undefined,
+): boolean {
+  if (!filter || Object.keys(filter).length === 0) {
+    return true;
+  }
+  for (const [key, expected] of Object.entries(filter)) {
+    if (!(key in payload)) {
+      return false;
+    }
+    const actual = payload[key];
+    if (actual !== expected) {
+      return false;
+    }
+  }
+  return true;
 }

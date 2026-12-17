@@ -6,7 +6,11 @@ import {
   PutCommand,
   ScanCommand,
 } from "@aws-sdk/lib-dynamodb";
-import type { RegisteredSubscriptionRecord, RuleMatchConfig } from "../types.js";
+import type {
+  CustomEventFilter,
+  RegisteredSubscriptionRecord,
+  RuleMatchConfig,
+} from "../types.js";
 import { freshHealthState } from "./health.js";
 
 const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -99,6 +103,8 @@ export function buildSubscriptionRecord(params: {
   action: string;
   match?: RuleMatchConfig;
   repos?: string[];
+  source?: string;
+  filter?: CustomEventFilter;
   registrantId: string;
   registeredAt: number;
   existing?: RegisteredSubscriptionRecord;
@@ -112,6 +118,8 @@ export function buildSubscriptionRecord(params: {
     action: params.action,
     match: params.match ?? {},
     repos: params.repos,
+    source: params.source,
+    filter: params.filter,
     registrantId: params.registrantId,
     registeredAt: params.registeredAt,
     ...freshHealthState(),
