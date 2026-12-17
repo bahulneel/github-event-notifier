@@ -1,12 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { run } from "./exec.mjs";
+import { getPackageRoot } from "./paths.mjs";
 
-const scriptPath = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../scripts/validate-config.mjs",
-);
+const scriptPath = path.join(getPackageRoot(), "dist/validate-config-cli.mjs");
 
 /**
  * @param {string} configPath
@@ -19,9 +16,5 @@ export function validateConsumerConfig(configPath, { dryRun = false } = {}) {
   if (!fs.existsSync(configPath)) {
     throw new Error(`config file not found: ${configPath}`);
   }
-  run(
-    process.execPath,
-    ["--experimental-strip-types", scriptPath, configPath],
-    { dryRun },
-  );
+  run(process.execPath, [scriptPath, configPath], { dryRun });
 }
