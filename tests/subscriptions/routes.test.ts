@@ -57,6 +57,7 @@ function event(
   method: string,
   path: string,
   body?: unknown,
+  bearerToken = "test-api-key",
 ): APIGatewayProxyEventV2 {
   return {
     version: "2.0",
@@ -64,7 +65,7 @@ function event(
     rawPath: path,
     rawQueryString: "",
     headers: {
-      authorization: "Bearer test-api-key",
+      authorization: `Bearer ${bearerToken}`,
     },
     requestContext: {
       accountId: "0",
@@ -142,6 +143,44 @@ describe("subscription routes", () => {
     expect(body2.forward.url).toContain("/b");
     expect(body2.previousForwardUrlHost).toBe("agent-hook.example");
     expect(body2.consecutiveFailures).toBe(0);
+  });
+
+  it("requires read permission on subscription routes", async () => {
+    const config = baseConfig();
+    config.subscriptions!.registrants.push({
+      id: "writer",
+      keyHash: hashApiKey("write-only-key"),
+      permissions: ["write"],
+    });
+    const store = createMemorySubscriptionStore();
+    const cache = createSubscriptionCache(store);
+    const deps = {
+      config,
+      store,
+      cache,
+      resolveSecret: createMapSecretResolver({}).getSecretString,
+    };
+
+    const forbiddenList = await handleSubscriptionRequest(
+      event("GET", "/subscriptions", undefined, "write-only-key"),
+      { kind: "list" },
+      deps,
+    );
+    expect(statusCode(forbiddenList)).toBe(403);
+    expect(JSON.parse(resultBody(forbiddenList)).message).toMatch(/read permission/);
+
+    config.subscriptions!.registrants.push({
+      id: "both",
+      keyHash: hashApiKey("read-write-key"),
+      permissions: ["read", "write"],
+      allowedLabelPrefixes: ["ci-agent-"],
+    });
+    const allowed = await handleSubscriptionRequest(
+      event("GET", "/subscriptions", undefined, "read-write-key"),
+      { kind: "list" },
+      deps,
+    );
+    expect(statusCode(allowed)).toBe(200);
   });
 
   it("rejects forward-only violations and prefix scope", async () => {

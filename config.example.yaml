@@ -32,9 +32,19 @@ subscriptions:
   registrants:
     - id: example-agent-pool
       keySecretId: "github-event-notifier/subscription-keys/example-agent-pool"
+      # Omit permissions for read-only subscription management (default).
+      permissions:
+        - read
       allowedLabelPrefixes:
         - "ci-agent-"
         - "mergeops-"
+    - id: example-event-emitter
+      keySecretId: "github-event-notifier/subscription-keys/example-event-emitter"
+      permissions:
+        - write
+      # Optional: restrict POST /events/{source} to these slugs (omit to allow any).
+      writeSources:
+        - work-graph
 
 rules:
   # 1) Notify MergeOps (or any inbound webhook) on every failed workflow run.

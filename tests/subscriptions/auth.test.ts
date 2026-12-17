@@ -3,6 +3,9 @@ import {
   authenticateSubscriptionRequest,
   hashApiKey,
   labelMatchesAllowedPrefixes,
+  registrantHasReadPermission,
+  registrantHasWritePermission,
+  registrantMayEmitToSource,
   registrantMayManageLabel,
 } from "../../src/subscriptions/auth.js";
 import { createMapSecretResolver } from "../../src/secrets.js";
@@ -54,6 +57,31 @@ describe("subscription auth", () => {
       resolve,
     );
     expect(ok?.registrant.id).toBe("pool-b");
+  });
+
+  it("derives read/write permissions", () => {
+    const readOnly = subscriptions.registrants[0]!;
+    expect(registrantHasReadPermission(readOnly)).toBe(true);
+    expect(registrantHasWritePermission(readOnly)).toBe(false);
+    const writeOnly = {
+      id: "emit",
+      keyHash: hashApiKey("w"),
+      permissions: ["write"],
+    } satisfies SubscriptionsConfig["registrants"][number];
+    expect(registrantHasWritePermission(writeOnly)).toBe(true);
+    expect(registrantMayEmitToSource(writeOnly, "any")).toBe(true);
+    expect(
+      registrantMayEmitToSource(
+        { ...writeOnly, writeSources: ["work-graph"] },
+        "work-graph",
+      ),
+    ).toBe(true);
+    expect(
+      registrantMayEmitToSource(
+        { ...writeOnly, writeSources: ["work-graph"] },
+        "other",
+      ),
+    ).toBe(false);
   });
 
   it("scopes labels by prefix", () => {

@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { effectiveRegistrantPermissions } from "./validation.js";
 import type { SubscriptionsConfig, SubscriptionRegistrant } from "../types.js";
 
 export type AuthenticatedRegistrant = {
@@ -91,9 +92,40 @@ async function registrantMatchesKey(
   return false;
 }
 
+export function registrantHasReadPermission(
+  registrant: SubscriptionRegistrant,
+): boolean {
+  return effectiveRegistrantPermissions(registrant).includes("read");
+}
+
+export function registrantHasWritePermission(
+  registrant: SubscriptionRegistrant,
+): boolean {
+  return effectiveRegistrantPermissions(registrant).includes("write");
+}
+
+/** Whether a write-capable registrant may emit to `{source}` (honors optional writeSources). */
+export function registrantMayEmitToSource(
+  registrant: SubscriptionRegistrant,
+  source: string,
+): boolean {
+  if (!registrantHasWritePermission(registrant)) {
+    return false;
+  }
+  const allowed = registrant.writeSources;
+  if (allowed === undefined) {
+    return true;
+  }
+  return allowed.includes(source);
+}
+
 export function registrantMayManageLabel(
   registrant: SubscriptionRegistrant,
   label: string,
 ): boolean {
-  return labelMatchesAllowedPrefixes(label, registrant.allowedLabelPrefixes);
+  const prefixes = registrant.allowedLabelPrefixes;
+  if (!prefixes?.length) {
+    return false;
+  }
+  return labelMatchesAllowedPrefixes(label, prefixes);
 }

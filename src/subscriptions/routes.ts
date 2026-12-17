@@ -7,6 +7,7 @@ import type {
 } from "../types.js";
 import {
   authenticateSubscriptionRequest,
+  registrantHasReadPermission,
   registrantMayManageLabel,
 } from "./auth.js";
 import type { CachedSubscriptionLoader } from "./cache.js";
@@ -46,8 +47,11 @@ function unauthorized(): APIGatewayProxyResultV2 {
   return jsonResponse(401, { error: "unauthorized" });
 }
 
-function forbidden(): APIGatewayProxyResultV2 {
-  return jsonResponse(403, { error: "forbidden" });
+function forbidden(message?: string): APIGatewayProxyResultV2 {
+  return jsonResponse(403, {
+    error: "forbidden",
+    ...(message ? { message } : {}),
+  });
 }
 
 function notFound(): APIGatewayProxyResultV2 {
@@ -158,6 +162,9 @@ export async function handleSubscriptionRequest(
   );
   if (!auth) {
     return unauthorized();
+  }
+  if (!registrantHasReadPermission(auth.registrant)) {
+    return forbidden("registrant key lacks read permission");
   }
 
   switch (route.kind) {
