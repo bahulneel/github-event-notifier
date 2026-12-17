@@ -1,3 +1,8 @@
+import {
+  isValidSourceSlug,
+  isValidSubscriptionEventName,
+} from "../custom-events/patterns.js";
+import { validateCustomEventFilter } from "../custom-events/validate.js";
 import { freshHealthState } from "./health.js";
 import {
   normalizeRepoPatternList,
@@ -6,6 +11,7 @@ import {
 } from "./repo-patterns.js";
 import type {
   AppConfig,
+  CustomEventFilter,
   ForwardOutcomeConfig,
   RegisteredSubscriptionBody,
   RegisteredSubscriptionPatch,
@@ -57,44 +63,82 @@ function hostMatchesPattern(host: string, pattern: string): boolean {
   return host === p;
 }
 
-export function normalizeSubscriptionBody(
-  body: RegisteredSubscriptionBody,
-): {
+export type NormalizedSubscriptionFields = {
   forward: ForwardOutcomeConfig;
   event: string;
   action: string;
   match: RuleMatchConfig;
   repos?: string[];
-} | null {
+  source?: string;
+  filter?: CustomEventFilter;
+};
+
+export function isCustomEventSubscription(event: string): boolean {
+  return event !== "workflow_run";
+}
+
+export function normalizeSubscriptionBody(
+  body: RegisteredSubscriptionBody,
+): NormalizedSubscriptionFields | null {
   if (!body.forward?.url || typeof body.forward.url !== "string") {
     return null;
   }
-  if (typeof body.event !== "string" || typeof body.action !== "string") {
+  if (typeof body.event !== "string") {
     return null;
   }
-  if (body.event !== "workflow_run") {
+  if (!isValidSubscriptionEventName(body.event)) {
     return null;
   }
+
   const match = body.match ?? {};
-  const repoPatterns = normalizeRepoPatternList(body.repos, body.repoPatterns);
-  if (repoPatterns !== undefined) {
-    if (
-      !Array.isArray(repoPatterns) ||
-      repoPatterns.some((r) => typeof r !== "string")
-    ) {
+  const forward = {
+    url: body.forward.url,
+    secretId: body.forward.secretId,
+    signatureHeader: body.forward.signatureHeader,
+  };
+
+  if (body.event === "workflow_run") {
+    if (typeof body.action !== "string") {
       return null;
     }
+    if (body.source !== undefined || body.filter !== undefined) {
+      return null;
+    }
+    const repoPatterns = normalizeRepoPatternList(body.repos, body.repoPatterns);
+    if (repoPatterns !== undefined) {
+      if (
+        !Array.isArray(repoPatterns) ||
+        repoPatterns.some((r) => typeof r !== "string")
+      ) {
+        return null;
+      }
+    }
+    return {
+      forward,
+      event: body.event,
+      action: body.action,
+      match,
+      repos: repoPatterns,
+    };
   }
+
+  if (typeof body.source !== "string" || !isValidSourceSlug(body.source)) {
+    return null;
+  }
+  if (body.filter !== undefined && !validateCustomEventFilter(body.filter)) {
+    return null;
+  }
+  if (body.repos !== undefined || body.repoPatterns !== undefined) {
+    return null;
+  }
+  const action = typeof body.action === "string" ? body.action : "";
   return {
-    forward: {
-      url: body.forward.url,
-      secretId: body.forward.secretId,
-      signatureHeader: body.forward.signatureHeader,
-    },
+    forward,
     event: body.event,
-    action: body.action,
-    match,
-    repos: repoPatterns,
+    action,
+    match: {},
+    source: body.source,
+    filter: body.filter,
   };
 }
 
@@ -113,10 +157,19 @@ export function validateSubscriptionRegistration(
   if (!validateForwardUrl(normalized.forward.url, subscriptions)) {
     return false;
   }
-  if (!validateSubscriptionRepoPatterns(normalized.repos, config.allowlist)) {
+  if (normalized.event === "workflow_run") {
+    return validateSubscriptionRepoPatterns(normalized.repos, config.allowlist);
+  }
+  if (normalized.source === undefined) {
     return false;
   }
-  if (normalized.event !== "workflow_run") {
+  if (!isValidSourceSlug(normalized.source)) {
+    return false;
+  }
+  if (!isValidSubscriptionEventName(normalized.event)) {
+    return false;
+  }
+  if (normalized.filter !== undefined && !validateCustomEventFilter(normalized.filter)) {
     return false;
   }
   return true;
@@ -135,6 +188,8 @@ export function normalizedFromRecord(
     action: record.action,
     match: record.match ?? {},
     repos: record.repos,
+    source: record.source,
+    filter: record.filter,
   };
 }
 
@@ -182,6 +237,18 @@ export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatc
     }
     patch.repos = patchPatterns;
   }
+  if ("source" in body) {
+    if (typeof body.source !== "string") {
+      return null;
+    }
+    patch.source = body.source;
+  }
+  if ("filter" in body) {
+    if (!validateCustomEventFilter(body.filter)) {
+      return null;
+    }
+    patch.filter = body.filter;
+  }
   if ("forward" in body) {
     if (body.forward === null || typeof body.forward !== "object" || Array.isArray(body.forward)) {
       return null;
@@ -216,6 +283,8 @@ export function parseSubscriptionPatch(raw: unknown): RegisteredSubscriptionPatc
     "match",
     "repos",
     "repoPatterns",
+    "source",
+    "filter",
   ]);
   if (Object.keys(body).some((k) => !allowedTop.has(k))) {
     return null;
@@ -248,6 +317,8 @@ export function mergeSubscriptionPatch(
       ? { ...(existing.match ?? {}), ...patch.match }
       : (existing.match ?? {});
   const repos = patch.repos !== undefined ? patch.repos : existing.repos;
+  const source = patch.source !== undefined ? patch.source : existing.source;
+  const filter = patch.filter !== undefined ? patch.filter : existing.filter;
 
   return {
     ...existing,
@@ -258,6 +329,8 @@ export function mergeSubscriptionPatch(
     action: actionName,
     match,
     repos,
+    source,
+    filter,
     ...(forwardUrlChanged ? freshHealthState() : {}),
   };
 }

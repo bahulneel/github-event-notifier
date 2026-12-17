@@ -57,6 +57,12 @@ const ROUTES_TABLE: Array<{
     description: "GitHub workflow_run webhook deliveries.",
   },
   {
+    method: "POST",
+    path: "/events/{source}",
+    auth: "Registrant API key",
+    description: "Custom event ingress from registered producers.",
+  },
+  {
     method: "PUT",
     path: "/subscriptions/{label}",
     auth: "Registrant API key",
