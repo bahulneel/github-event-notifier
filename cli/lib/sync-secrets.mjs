@@ -1,12 +1,15 @@
 import path from "node:path";
 import { parseConfigSecrets } from "./parse-config.mjs";
+import { validateConsumerConfig } from "./validate-config.mjs";
 import {
   ensureGeneratedSecret,
   ensureManualSecretPlaceholder,
 } from "./secrets.mjs";
 
 export function syncSecretsFromConfig({ dryRun }) {
-  const parsed = parseConfigSecrets(process.env.CONFIG_FILE_PATH);
+  const configPath = process.env.CONFIG_FILE_PATH;
+  validateConsumerConfig(configPath, { dryRun });
+  const parsed = parseConfigSecrets(configPath);
 
   for (const sid of parsed.webhookSecretIds) {
     const base = path.basename(sid);

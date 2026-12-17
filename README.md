@@ -109,7 +109,9 @@ When `subscriptions` is present in YAML, registrants may call the REST API on th
 | `subscriptions.registrants[].id` | Stable id stored on each subscription |
 | `subscriptions.registrants[].keySecretId` | Secrets Manager secret holding the registrant API key (preferred) |
 | `subscriptions.registrants[].keyHash` | Alternative: sha256 hex digest of the API key |
-| `subscriptions.registrants[].allowedLabelPrefixes` | Registrant may only manage labels starting with one of these prefixes |
+| `subscriptions.registrants[].permissions` | Optional. `read` and/or `write` (default `["read"]` when omitted). `read` allows subscription API; `write` allows `POST /events/{source}`. |
+| `subscriptions.registrants[].writeSources` | Optional. When `write` is enabled, limits custom event ingress to these source slugs; omit to allow any valid `{source}`. |
+| `subscriptions.registrants[].allowedLabelPrefixes` | Required when `read` is enabled: registrant may only manage labels starting with one of these prefixes. Optional for write-only registrants. |
 
 **Label takeover:** Subscriptions are keyed by a human-readable `label` (e.g. `mergeops-ci-failures`), not by agent id. `PUT` with an existing label **replaces** the forward URL, filter, and signing secret reference. The previous forward URL stops receiving events immediately. The record keeps `lastReplacedAt`, `previousForwardUrlHost`, and `previousRegistrantId` when replaced.
 

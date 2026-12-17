@@ -9,7 +9,11 @@ import {
 } from "../custom-events/validate.js";
 import { processCustomEvent } from "../process-custom-event.js";
 import { registeredRecordsToCustomEventRules } from "../subscriptions/registered-rules.js";
-import { authenticateSubscriptionRequest } from "../subscriptions/auth.js";
+import {
+  authenticateSubscriptionRequest,
+  registrantHasWritePermission,
+  registrantMayEmitToSource,
+} from "../subscriptions/auth.js";
 import type { CachedSubscriptionLoader } from "../subscriptions/cache.js";
 import type { SubscriptionStore } from "../subscriptions/store.js";
 import type { AppConfig, CustomEventDelivery } from "../types.js";
@@ -96,6 +100,18 @@ export async function handleCustomEventIngress(
   );
   if (!auth) {
     return jsonResponse(401, { error: "unauthorized" });
+  }
+  if (!registrantHasWritePermission(auth.registrant)) {
+    return jsonResponse(403, {
+      error: "forbidden",
+      message: "registrant key lacks write permission",
+    });
+  }
+  if (!registrantMayEmitToSource(auth.registrant, route.source)) {
+    return jsonResponse(403, {
+      error: "forbidden",
+      message: "source not permitted for this registrant key",
+    });
   }
 
   const text = readRawBody(event).trim();

@@ -13,11 +13,13 @@ import type {
   AppConfig,
   CustomEventFilter,
   ForwardOutcomeConfig,
+  RegistrantPermission,
   RegisteredSubscriptionBody,
   RegisteredSubscriptionPatch,
   RegisteredSubscriptionRecord,
   RuleMatchConfig,
   SubscriptionsConfig,
+  SubscriptionRegistrant,
 } from "../types.js";
 
 export type NormalizedSubscription = NonNullable<
@@ -25,6 +27,90 @@ export type NormalizedSubscription = NonNullable<
 >;
 
 const LABEL_PATTERN = /^[a-z0-9][a-z0-9-]{0,126}[a-z0-9]$/;
+
+const REGISTRANT_PERMISSIONS = new Set<RegistrantPermission>(["read", "write"]);
+
+/** Effective permissions for a registrant (`["read"]` when `permissions` is omitted). */
+export function effectiveRegistrantPermissions(
+  registrant: Pick<SubscriptionRegistrant, "permissions">,
+): RegistrantPermission[] {
+  const raw = registrant.permissions;
+  if (raw === undefined) {
+    return ["read"];
+  }
+  return raw;
+}
+
+export function validateRegistrantConfig(registrant: SubscriptionRegistrant): void {
+  const id = registrant.id || "(unknown)";
+  const perms = registrant.permissions;
+  if (perms !== undefined) {
+    if (!Array.isArray(perms) || perms.length === 0) {
+      throw new Error(`registrant ${id} permissions must be a non-empty array`);
+    }
+    const seen = new Set<RegistrantPermission>();
+    for (const p of perms) {
+      if (!REGISTRANT_PERMISSIONS.has(p as RegistrantPermission)) {
+        throw new Error(
+          `registrant ${id} permissions may only include read and write`,
+        );
+      }
+      if (seen.has(p)) {
+        throw new Error(`registrant ${id} permissions must not contain duplicates`);
+      }
+      seen.add(p);
+    }
+  }
+
+  const effective = effectiveRegistrantPermissions(registrant);
+  const hasRead = effective.includes("read");
+  const hasWrite = effective.includes("write");
+
+  if (registrant.writeSources !== undefined) {
+    if (!hasWrite) {
+      throw new Error(`registrant ${id} writeSources requires write permission`);
+    }
+    if (
+      !Array.isArray(registrant.writeSources) ||
+      registrant.writeSources.length === 0
+    ) {
+      throw new Error(
+        `registrant ${id} writeSources must be a non-empty array when set`,
+      );
+    }
+    const sources = new Set<string>();
+    for (const source of registrant.writeSources) {
+      if (typeof source !== "string" || !isValidSourceSlug(source)) {
+        throw new Error(
+          `registrant ${id} writeSources entries must be valid source slugs`,
+        );
+      }
+      if (sources.has(source)) {
+        throw new Error(
+          `registrant ${id} writeSources must not contain duplicates`,
+        );
+      }
+      sources.add(source);
+    }
+  }
+
+  if (hasRead) {
+    if (
+      !Array.isArray(registrant.allowedLabelPrefixes) ||
+      registrant.allowedLabelPrefixes.length === 0
+    ) {
+      throw new Error(
+        `registrant ${id} requires allowedLabelPrefixes when read permission is enabled`,
+      );
+    }
+  } else if (registrant.allowedLabelPrefixes !== undefined) {
+    if (!Array.isArray(registrant.allowedLabelPrefixes)) {
+      throw new Error(
+        `registrant ${id} allowedLabelPrefixes must be an array when set`,
+      );
+    }
+  }
+}
 
 export function isValidSubscriptionLabel(label: string): boolean {
   if (label.length < 2 || label.length > 128) {
