@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "curl $*" >>"${STUB_LOG:-/tmp/stub.log}"
+echo '{"ok":true,"usage":{}}'

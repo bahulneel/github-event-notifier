@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "gh $*" >>"${STUB_LOG:-/tmp/stub.log}"
+echo "[]"

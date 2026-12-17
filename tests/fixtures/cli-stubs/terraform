@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo "terraform $*" >>"${STUB_LOG:-/tmp/stub.log}"
+echo "TF_DATA_DIR=${TF_DATA_DIR:-}" >>"${STUB_LOG:-/tmp/stub.log}"
+
+args=("$@")
+chdir=""
+plan_out=""
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if [[ "${args[i]}" == -chdir=* ]]; then
+    chdir="${args[i]#-chdir=}"
+  fi
+  if [[ "${args[i]}" == -out=* ]]; then
+    plan_out="${args[i]#-out=}"
+  fi
+done
+
+if [[ -n "$chdir" ]] && [[ "$chdir" != *"/github-event-notifier/terraform" ]]; then
+  echo "error: unexpected terraform -chdir=$chdir" >&2
+  exit 2
+fi
+
+if [[ -n "$plan_out" ]]; then
+  if [[ "$plan_out" != *"/.setup-artifacts/"* ]] && [[ "$plan_out" != *"/.setup-artifacts/tfplan" ]]; then
+    echo "error: terraform plan must write under consumer .setup-artifacts (-out=$plan_out)" >&2
+    exit 2
+  fi
+fi
+
+if [[ "$*" == *" output "* ]] || [[ "$*" == *" output -raw"* ]]; then
+  echo "https://example.lambda-url.eu-west-2.on.aws/"
+fi
+exit 0

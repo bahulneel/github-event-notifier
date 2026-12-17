@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stub aws CLI for github-event-notifier consumer smoke tests.
+set -euo pipefail
+echo "aws $*" >>"${STUB_LOG:-/tmp/stub.log}"
+case "$1" in
+  sts)
+    echo '{"Account":"111122223333","Arn":"arn:aws:sts::111122223333:assumed-role/test"}'
+    ;;
+  secretsmanager)
+    if [[ "$2" == "describe-secret" ]]; then exit 1; fi
+    if [[ "$2" == "get-secret-value" ]]; then echo "stub-secret-value"; fi
+    ;;
+  *)
+    exit 0
+    ;;
+esac

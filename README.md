@@ -142,6 +142,47 @@ Store a token in Secrets Manager and point `github.tokenSecretId` at it. Grant *
 
 Document your chosen approach in your internal runbooks; this repo intentionally stays account-agnostic.
 
+## Install in another repo
+
+Install from Git (no npm publish). Pin a commit SHA so deploys stay reproducible:
+
+```bash
+npm i -D github:bahulneel/github-event-notifier#<sha>
+```
+
+From your consumer project root (for example `grok-bot-devops`), keep **`.env`** and **`config.yaml`** in that repo — not under `node_modules`. Terraform local data (`.terraform/<PROJECT_NAME>/`), setup artifacts (`./.setup-artifacts`), and generated `backend.hcl` / `terraform.tfvars` also live in the consumer cwd.
+
+```bash
+cp node_modules/github-event-notifier/.env.example .env   # or maintain your own
+cp node_modules/github-event-notifier/config.example.yaml config.yaml
+# edit .env and config.yaml (no secret values in git)
+npx github-event-notifier setup --dry-run
+```
+
+All subcommands refuse **`AWS_PROFILE=fme`**.
+
+| Command | Purpose |
+|---------|---------|
+| `setup` | One-time bootstrap: state bucket, generated Secrets Manager secrets, SSM config upload, Lambda bundle build, `terraform apply`, optional `gh` webhooks |
+| `deploy` | Rebuild the Lambda bundle and `terraform apply` (no new secrets or bucket bootstrap) |
+| `update` | Config-only: refresh SSM, create newly referenced secrets, `terraform apply` for `.env`/var changes (no rebuild unless you run `deploy`) |
+| `status` | Read-only: resolve function URL from Terraform state, `GET /?format=json` (use `--format text` for plain text) |
+| `remove` | `terraform destroy` — type the stack name (`PROJECT_NAME`) to confirm, or pass `--yes`. Keeps the state bucket and secrets unless `--purge-state` / `--purge-secrets`. Removes `gh` webhooks only if `setup` created them (tracked under `.setup-artifacts/github-webhooks-created.txt`) |
+
+Shared flags on every command: `--env-file <path>` (default `./.env`), `--config <path>` (SSM YAML, default `./config.yaml` or `CONFIG_FILE_PATH` from `.env`), `--dry-run`.
+
+```bash
+npx github-event-notifier setup --env-file ./.env --config ./config.yaml
+npx github-event-notifier deploy --yes
+npx github-event-notifier update --config ./config.yaml
+npx github-event-notifier status --format text
+npx github-event-notifier remove --yes
+npx github-event-notifier --help
+npx github-event-notifier --version
+```
+
+`scripts/setup.sh` in this repository is a thin wrapper around `github-event-notifier setup`.
+
 ## First-time setup (recommended)
 
 From your laptop (macOS or Linux), with [AWS CLI](https://aws.amazon.com/cli/), [Terraform](https://developer.hashicorp.com/terraform/install) **≥ 1.6** ( **≥ 1.10** for S3 `use_lockfile`), [Node 22](https://nodejs.org/), [pnpm](https://pnpm.io/), and optionally [GitHub CLI](https://cli.github.com/) for the webhook step:
@@ -150,9 +191,11 @@ From your laptop (macOS or Linux), with [AWS CLI](https://aws.amazon.com/cli/), 
 cp .env.example .env
 # edit .env (profile, region, state bucket, paths — no secret values)
 ./scripts/setup.sh
+# equivalent:
+# npx github-event-notifier setup
 ```
 
-`scripts/setup.sh` reads `.env` (override with `--env-file`); **existing environment variables win** over the file. It refuses AWS profile **`fme`**, bootstraps the Terraform state bucket when missing, creates **Secrets Manager** secrets (generated webhook/registrant/forward keys; placeholder for the GitHub API token you must replace), uploads config to **SSM**, runs **`pnpm run bundle`** and **`terraform apply`**, prints the function URL plus `/`, `/prompt`, and `/subscriptions`, and can register GitHub webhooks (`GITHUB_WEBHOOK_REPOS` and/or repeated `--github-webhook owner/repo`). Flags: `--dry-run`, `--yes`, `--help`. Non-secret values you may need locally are written under `SETUP_ARTIFACTS_DIR` (mode `0600`, gitignored). Safe to re-run.
+The CLI reads `.env` (override with `--env-file`); **existing environment variables win** over the file. It refuses AWS profile **`fme`**, bootstraps the Terraform state bucket when missing, creates **Secrets Manager** secrets (generated webhook/registrant/forward keys; placeholder for the GitHub API token you must replace), uploads config to **SSM**, runs **`pnpm run bundle`** and **`terraform apply`**, prints the function URL plus `/`, `/prompt`, and `/subscriptions`, and can register GitHub webhooks (`GITHUB_WEBHOOK_REPOS` and/or repeated `--github-webhook owner/repo`). Flags: `--dry-run`, `--yes`, `--help`. Non-secret values you may need locally are written under `SETUP_ARTIFACTS_DIR` (mode `0600`, gitignored). Safe to re-run.
 
 ## Provision (Terraform, manual)
 
