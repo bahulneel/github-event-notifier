@@ -37,6 +37,7 @@ function baseConfig(): AppConfig {
         {
           id: "dm",
           keyHash: hashApiKey("ingress-key"),
+          permissions: ["read", "write"],
           allowedLabelPrefixes: ["dm-"],
         },
       ],
@@ -87,6 +88,67 @@ describe("custom event ingress route", () => {
     });
     expect(matchCustomEventIngressRoute("GET", "/events/work-graph")).toBeNull();
     expect(matchCustomEventIngressRoute("POST", "/events/")).toBeNull();
+  });
+
+  it("rejects read-only registrant keys", async () => {
+    const readOnlyConfig = baseConfig();
+    readOnlyConfig.subscriptions!.registrants[0] = {
+      id: "dm",
+      keyHash: hashApiKey("ingress-key"),
+      permissions: ["read"],
+      allowedLabelPrefixes: ["dm-"],
+    };
+    const res = await handleCustomEventIngress(
+      event("POST", "/events/work-graph", {
+        event: "work_graph.changed",
+        payload: { x: 1 },
+      }),
+      { source: "work-graph" },
+      {
+        config: readOnlyConfig,
+        resolveSecret: createMapSecretResolver({}).getSecretString,
+        dedupe: createMemoryDedupeStore(),
+      },
+    );
+    expect(statusCode(res)).toBe(403);
+    expect(jsonBody(res).message).toMatch(/write permission/);
+  });
+
+  it("enforces writeSources when configured", async () => {
+    const scopedConfig = baseConfig();
+    scopedConfig.subscriptions!.registrants[0] = {
+      ...scopedConfig.subscriptions!.registrants[0]!,
+      permissions: ["write"],
+      writeSources: ["allowed-source"],
+    };
+    const allowed = await handleCustomEventIngress(
+      event("POST", "/events/allowed-source", {
+        event: "evt.ok",
+        payload: { a: 1 },
+      }),
+      { source: "allowed-source" },
+      {
+        config: scopedConfig,
+        resolveSecret: createMapSecretResolver({}).getSecretString,
+        dedupe: createMemoryDedupeStore(),
+      },
+    );
+    expect(statusCode(allowed)).toBe(202);
+
+    const denied = await handleCustomEventIngress(
+      event("POST", "/events/other-source", {
+        event: "evt.ok",
+        payload: { a: 1 },
+      }),
+      { source: "other-source" },
+      {
+        config: scopedConfig,
+        resolveSecret: createMapSecretResolver({}).getSecretString,
+        dedupe: createMemoryDedupeStore(),
+      },
+    );
+    expect(statusCode(denied)).toBe(403);
+    expect(jsonBody(denied).message).toMatch(/source not permitted/);
   });
 
   it("rejects missing auth", async () => {

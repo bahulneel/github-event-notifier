@@ -135,13 +135,20 @@ export type CustomEventForwardPayload = {
   payload: Record<string, unknown>;
 };
 
+export type RegistrantPermission = "read" | "write";
+
 export type SubscriptionRegistrant = {
   id: string;
   /** Plain API key in Secrets Manager (preferred). */
   keySecretId?: string;
   /** sha256 hex digest of the API key (alternative to keySecretId). */
   keyHash?: string;
-  allowedLabelPrefixes: string[];
+  /** Defaults to `["read"]` when omitted. */
+  permissions?: RegistrantPermission[];
+  /** When set, limits `POST /events/{source}` to these sources (requires `write`). */
+  writeSources?: string[];
+  /** Required when `read` is in effective permissions; optional for write-only registrants. */
+  allowedLabelPrefixes?: string[];
 };
 
 export type ForwardHealthCategory =

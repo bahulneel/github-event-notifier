@@ -1,5 +1,6 @@
 import yaml from "js-yaml";
 import { minimatch } from "minimatch";
+import { validateRegistrantConfig } from "./subscriptions/validation.js";
 import type { AppConfig } from "./types.js";
 
 export function parseConfigYaml(raw: string): AppConfig {
@@ -44,14 +45,7 @@ function validateSubscriptionsConfig(
         `registrant ${r.id} requires keySecretId or keyHash`,
       );
     }
-    if (
-      !Array.isArray(r.allowedLabelPrefixes) ||
-      r.allowedLabelPrefixes.length === 0
-    ) {
-      throw new Error(
-        `registrant ${r.id} requires allowedLabelPrefixes`,
-      );
-    }
+    validateRegistrantConfig(r);
   }
 }
 
